@@ -8,12 +8,12 @@ function reference(value) {
   return value?.url || value?.href || value?.sourceUrl || value?.pageUrl || "";
 }
 
-function routeFor(value, base) {
+function routeFor(value, base, isSourceOrigin) {
   const cleaned = sanitizeUrl(reference(value), base);
   if (!cleaned) return null;
   let url;
   try { url = new URL(cleaned, base); } catch { return null; }
-  if (url.protocol !== "https:" || !isTrustedSourceOrigin(url.origin) ||
+  if (url.protocol !== "https:" || !isSourceOrigin(url.origin) ||
       !/^\/(?:cabinet\/(?:school|teacher)\/materials(?:\/|$)|lesson-editor(?:\/|$))/.test(url.pathname)) return null;
   url.hash = "";
   url.pathname = url.pathname.replace(/\/+$/, "") || "/";
@@ -44,12 +44,12 @@ function collectionList(collection, name) {
  * collection accepts rootUrl and expected/visited/failed arrays of URLs or {url} records.
  * A JSON response is associated only through its explicit pageUrl, never its API URL.
  */
-export function buildCoverage({ snapshots = [], captures = [], dropped = 0, collection = null } = {}) {
+export function buildCoverage({ snapshots = [], captures = [], dropped = 0, collection = null } = {}, isSourceOrigin = isTrustedSourceOrigin) {
   if (!Array.isArray(snapshots) || !Array.isArray(captures)) throw new TypeError("Снимки и ответы должны быть массивами");
   const base = collection?.rootUrl || collection?.sourceUrl || snapshots.find((snapshot) => reference(snapshot))?.url;
   const found = new Map();
   function add(value, relativeTo = base) {
-    const route = routeFor(value, relativeTo);
+    const route = routeFor(value, relativeTo, isSourceOrigin);
     if (!route) return null;
     let item = found.get(route.url);
     if (!item) {

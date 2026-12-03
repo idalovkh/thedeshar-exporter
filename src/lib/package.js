@@ -45,11 +45,11 @@ function collectLinks(snapshot, base) {
   return result;
 }
 
-function collectionRoute(value) {
+function parseCollectionRoute(value, isSourceOrigin) {
   try {
     const url = new URL(value);
     if (url.protocol !== "https:" || url.port || url.username || url.password ||
-        !isTrustedSourceOrigin(url.origin)) return null;
+        !isSourceOrigin(url.origin)) return null;
     const book = url.pathname.match(/^\/cabinet\/(?:school|teacher)\/materials\/book\/(\d+)\/content\/?$/);
     const lesson = url.pathname.match(/^\/lesson-editor\/book\/(\d+)\/lesson\/(\d+)(?:\/section\/(\d+|for-homework))?\/?$/);
     if (!book && !lesson) return null;
@@ -57,7 +57,7 @@ function collectionRoute(value) {
   } catch { return null; }
 }
 
-function refineHierarchy({ collection, pages, materials, lessons, sections }) {
+function refineHierarchy({ collection, pages, materials, lessons, sections }, collectionRoute) {
   const root = collectionRoute(collection?.rootUrl);
   if (!root || root.lessonId) return;
   const sameBook = route => route && route.origin === root.origin && route.materialId === root.materialId;
@@ -145,7 +145,8 @@ export function replacePackageAssets(prepared, assets) {
 }
 
 /** Neutral capture package. It deliberately does not claim conversion to editable native exercises. */
-export function createExportPackage({ snapshots = [], captures = [], assets = [], source = {}, warnings = [], dropped = 0, collection = null, exportedAt = new Date().toISOString() } = {}) {
+export function createExportPackage({ snapshots = [], captures = [], assets = [], source = {}, warnings = [], dropped = 0, collection = null,
+  exportedAt = new Date().toISOString() } = {}, isSourceOrigin = isTrustedSourceOrigin) {
   if (![snapshots, captures, assets].every(Array.isArray)) throw new TypeError("Снимки, ответы и файлы должны быть массивами");
   assertAssetCapacity(assets);
   const base = source.origin || source.url || source.baseUrl || snapshots.find((page) => page.url)?.url;
@@ -156,6 +157,7 @@ export function createExportPackage({ snapshots = [], captures = [], assets = []
   const materials = new Map();
   const lessons = new Map();
   const sections = new Map();
+  const collectionRoute = value => parseCollectionRoute(value, isSourceOrigin);
   function addHierarchy(route, url, title) {
     if (route.materialId && !materials.has(route.materialId)) materials.set(route.materialId, { externalId: route.materialId, sourceUrl: url, title: route.lessonId ? "" : title });
     if (route.lessonId && !lessons.has(route.lessonId)) lessons.set(route.lessonId, { externalId: route.lessonId, materialId: route.materialId || null, sourceUrl: url, title });
@@ -169,7 +171,7 @@ export function createExportPackage({ snapshots = [], captures = [], assets = []
     entries.push({ name: file, data: json(snapshot) });
     pages.push({ file, url, title, route, capturedAt: snapshot.capturedAt || snapshot.receivedAt || null, pageType: snapshot.pageType || snapshot.kind || "unknown" });
     addHierarchy(route, url, title);
-    const cover = snapshotBookCover(snapshot);
+    const cover = snapshotBookCover(snapshot, isSourceOrigin);
     const material = materials.get(cover?.materialId);
     const existing = collectionRoute(material?.sourceUrl);
     if (cover && existing?.origin === cover.origin && existing.materialId === cover.materialId) material.coverUrl = cover.url;
@@ -178,7 +180,7 @@ export function createExportPackage({ snapshots = [], captures = [], assets = []
       addHierarchy(link.route, link.url, link.title);
     }
   });
-  refineHierarchy({ collection, pages, materials, lessons, sections });
+  refineHierarchy({ collection, pages, materials, lessons, sections }, collectionRoute);
   captures.forEach((capture, index) => {
     const file = `originals/responses/${numbered(index)}.json`;
     const url = sanitizeUrl(capture.url || capture.sourceUrl || "", base);
@@ -187,7 +189,7 @@ export function createExportPackage({ snapshots = [], captures = [], assets = []
   });
   const { media, entries: mediaEntries } = packageMedia(assets, base);
   entries.push(...mediaEntries);
-  const coverage = buildCoverage({ snapshots, captures, dropped, collection });
+  const coverage = buildCoverage({ snapshots, captures, dropped, collection }, isSourceOrigin);
   entries.push({ name: 'coverage.json', data: json(coverage) });
   if (collection) {
     const { diagnostics, resume, ...archivedCollection } = collection;

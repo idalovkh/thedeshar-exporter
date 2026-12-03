@@ -66,12 +66,15 @@ test('a collection lease blocks every competing dashboard mutation but permits r
   assert.equal(typeof app.sessions['collection:7'].collectionId, 'string');
   assert.equal(app.sessions['collection-owner:99'], 7);
   assert.equal((await app.send({ type: 'BEGIN_COLLECTION' })).ok, true, 'The owner can resume its own lease');
-  for (const type of ['BEGIN_COLLECTION', 'END_COLLECTION', 'SAVE_COLLECTION', 'START_CAPTURE', 'STOP_CAPTURE', 'CLEAR_CAPTURE', 'RESET_CAPTURE', 'RECONNECT_SOURCE', 'TAKE_SNAPSHOT', 'PREPARE_BOOK', 'OPEN_MATERIAL_ITEM', 'NAVIGATE_SOURCE']) {
+  for (const type of ['BEGIN_COLLECTION', 'END_COLLECTION', 'SAVE_COLLECTION', 'START_CAPTURE', 'STOP_CAPTURE', 'CLEAR_CAPTURE', 'TAKE_SNAPSHOT', 'PREPARE_BOOK', 'OPEN_MATERIAL_ITEM', 'NAVIGATE_SOURCE']) {
     const response = await app.send({ type, collection: running, expectedUrl: sourceUrl, url: sourceUrl }, dashboard(100));
     assert.equal(response.ok, false, type);
     assert.match(response.error, /другом окне/, type);
   }
-  for (const type of ['GET_STATE', 'GET_SOURCE', 'GET_NAVIGATION']) assert.equal((await app.send({ type }, dashboard(100))).ok, true, type);
+  const reconnect = await app.send({ type: 'RECONNECT_SOURCE' }, dashboard(100));
+  assert.equal(reconnect.ok, false);
+  assert.equal(reconnect.error, 'Неизвестная команда.');
+  for (const type of ['GET_STATE', 'GET_NAVIGATION']) assert.equal((await app.send({ type }, dashboard(100))).ok, true, type);
   assert.equal(app.records.size, 0, 'Competing mutations must not write or clear the dataset');
 });
 
@@ -106,7 +109,7 @@ test('book preparation is allowed only for the active owner and its exact book p
   await app.send({ type: 'START_CAPTURE' });
   assert.equal((await app.send({ type: 'PREPARE_BOOK', expectedUrl: sourceUrl })).ok, true);
   assert.equal(app.messages.filter(message => message.type === 'PREPARE_BOOK').length, 1);
-  for (const expectedUrl of [sourceUrl.replace('867169', '123'), sourceUrl.replace('progressme.ru', 'platform.desharschool.ru')]) {
+  for (const expectedUrl of [sourceUrl.replace('867169', '123'), sourceUrl.replace('progressme.ru', 'school-one.example')]) {
     assert.equal((await app.send({ type: 'PREPARE_BOOK', expectedUrl })).ok, false, expectedUrl);
   }
   assert.equal((await app.send({ type: 'PREPARE_BOOK', expectedUrl: sourceUrl }, sourceSender)).ok, false);
@@ -130,7 +133,7 @@ test('a complete large-book progress report is not rejected by the retired 200 K
   assert.equal(app.records.get(7).collection.items.length, 1000);
 });
 
-test('reset removes the selected collection and all captured state, then permits a new owner', async () => {
+test('only the owner can clear the active collection and release it for the next owner', async () => {
   const state = { ...createWorkspace(7),
     snapshots: [{ url: sourceUrl, blocks: [{ text: 'Old textbook' }] }],
     captures: [{ kind: 'fetch', data: { lesson: { id: 1 } } }],
@@ -139,10 +142,11 @@ test('reset removes the selected collection and all captured state, then permits
   await app.send({ type: 'BEGIN_COLLECTION' });
   await app.send({ type: 'START_CAPTURE' });
   const preserved = structuredClone(app.records.get(7));
-  assert.equal((await app.send({ type: 'RESET_CAPTURE' }, dashboard(100))).ok, false);
+  assert.equal((await app.send({ type: 'CLEAR_CAPTURE' }, dashboard(100))).ok, false);
   assert.deepEqual(app.records.get(7), preserved);
   assert.equal(app.sessions['capture:7'], true);
-  assert.equal((await app.send({ type: 'RESET_CAPTURE' })).ok, true);
+  assert.equal((await app.send({ type: 'CLEAR_CAPTURE' })).ok, true);
+  assert.equal((await app.send({ type: 'END_COLLECTION' })).ok, true);
   const reset = app.records.get(7);
   assert.deepEqual(reset.snapshots, []);
   assert.deepEqual(reset.captures, []);
@@ -164,31 +168,30 @@ test('reset removes the selected collection and all captured state, then permits
   assert.equal(app.sessions['collection:7'].ownerTabId, 100);
 });
 
-test('reset works after the source closes and clears its remaining owner lease', async () => {
+test('ending a collection after the source closes preserves its pages and releases the owner lease', async () => {
   const app = harness();
   await app.send({ type: 'BEGIN_COLLECTION' });
   await app.send({ type: 'START_CAPTURE' });
   await app.send({ type: 'SAVE_COLLECTION', collection: running });
   await app.send({ type: 'TAKE_SNAPSHOT' });
   app.tabs.delete(7); // Simulate a close event the worker has not processed yet.
-  assert.equal((await app.send({ type: 'RESET_CAPTURE' })).ok, true);
-  assert.deepEqual(app.records.get(7).snapshots, []);
-  assert.equal(app.records.get(7).collection, undefined);
+  assert.equal((await app.send({ type: 'END_COLLECTION' })).ok, true);
+  assert.equal(app.records.get(7).snapshots.length, 1);
+  assert.equal(app.records.get(7).collection.status, 'cancelled');
   assert.equal(app.sessions['capture:7'], undefined);
   assert.equal(app.sessions['collection:7'], undefined);
   assert.equal(app.sessions['collection-owner:99'], undefined);
-  assert.equal((await app.send({ type: 'RESET_CAPTURE' })).ok, true, 'Reset remains idempotent without a source');
+  assert.equal((await app.send({ type: 'GET_STATE' })).state.snapshots.length, 1, 'Reading retained pages does not require the source');
 });
 
-test('reset cleans a stale owner lease before discarding its interrupted report', async () => {
+test('new ownership cleans a stale lease while retaining its interrupted report', async () => {
   const app = harness();
   await app.send({ type: 'BEGIN_COLLECTION' });
   await app.send({ type: 'START_CAPTURE' });
   await app.send({ type: 'SAVE_COLLECTION', collection: running });
   app.tabs.delete(99);
-  assert.equal((await app.send({ type: 'RESET_CAPTURE' }, dashboard(100))).ok, true);
-  assert.equal(app.records.get(7).collection, undefined);
-  assert.deepEqual(app.records.get(7).warnings, []);
+  assert.equal((await app.send({ type: 'GET_STATE' }, dashboard(100))).ok, true);
+  assert.equal(app.records.get(7).collection.status, 'cancelled');
   assert.equal(app.sessions['capture:7'], undefined);
   assert.equal(app.sessions['collection:7'], undefined);
   assert.equal(app.sessions['collection-owner:99'], undefined);
@@ -343,6 +346,6 @@ test('a missed owner navigation event is recovered by its exact exporter page an
     app.tabs.set(99, { id: 99, url });
     assert.equal((await app.send({ type: 'GET_STATE' }, dashboard(100))).state.collectionLocked, false, url);
     assert.equal(app.sessions['capture:7'], undefined);
-    assert.equal((await app.send({ type: 'RESET_CAPTURE' }, dashboard(100))).ok, true, url);
+    assert.equal((await app.send({ type: 'BEGIN_COLLECTION' }, dashboard(100))).ok, true, url);
   }
 });

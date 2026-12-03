@@ -5,7 +5,7 @@ import vm from 'node:vm';
 
 const scripts = await Promise.all(['hook.js', 'section-visit.js', 'content.js'].map(name =>
   readFile(new URL(`../src/capture/${name}`, import.meta.url), 'utf8')));
-const origin = 'https://platform.desharschool.ru';
+const origin = 'https://progressme.ru';
 const contents = `${origin}/cabinet/school/materials/book/1153358/content`;
 const bootstrap = `${origin}/lesson-editor/book/1153358/lesson/18601240/section`;
 const concrete = `${bootstrap}/91646226`;
@@ -28,7 +28,7 @@ async function source() {
     postMessage(data) { queued.push(data); },
     chrome: { runtime: { sendMessage: async message => message.type === 'CAPTURE_READY' ? { enabled: true, captureId } : { ok: true },
       onMessage: { addListener: fn => { listener = fn; } } } },
-    __thedesharNavigation: { inspect: () => ({ kind: location.pathname.includes('lesson-editor') ? 'lesson' : 'book',
+    __materialExporterNavigation: { inspect: () => ({ kind: location.pathname.includes('lesson-editor') ? 'lesson' : 'book',
       url: location.href, lessonId: '18601240', ready: false, items: [] }),
       open() { actions.push('open'); return { ok: true }; }, prepare() { actions.push('prepare'); return { ok: true }; } },
   };
@@ -129,7 +129,7 @@ function barrier({ nativeSupported = true } = {}) {
     setTimeout(fn, ms) { const id = ++nextTimer; timers.set(id, { fn, ms }); return id; },
     clearTimeout(id) { timers.delete(id); } });
   vm.runInContext(scripts[1], context);
-  const visit = context.__thedesharCreateSectionVisit({ getUrl: () => concrete, getCaptureId: () => captureId });
+  const visit = context.__materialExporterCreateSectionVisit({ getUrl: () => concrete, getCaptureId: () => captureId });
   return { visit, queued, timers, deliver(data, overrides = {}) { listener({ source: target, origin, data, ...overrides }); } };
 }
 
@@ -201,7 +201,7 @@ test('the final navigation guard also runs after later listeners of the marker t
   const first = await app.read();
   let moved = false;
   app.page.addEventListener('message', event => {
-    if (moved || event.data.source !== 'thedeshar-section-visit-barrier-v1') return;
+    if (moved || event.data.source !== 'material-exporter-section-visit-v1') return;
     moved = true;
     app.page.history.pushState({}, '', next);
     app.page.history.replaceState({}, '', concrete);

@@ -1,13 +1,16 @@
 import { appendCapture, appendSnapshot, createWorkspace, isSourceUrl } from './lib/state.js';
 import { readWorkspace as readPersistent, updateWorkspace as updatePersistent, releaseWorkspace as releasePersistent, resetWorkspace as resetPersistent, listWorkspaceMetadata } from './lib/store.js';
 import { sanitizeUrl, redactSensitive, classifyMaterialPayload } from './lib/security.js';
+import { createRunJournal, journalReport } from './lib/run-journal.js';
+import { recordConnectionFailure } from './lib/record-connection-failure.js';
+import { reportEnvironment } from './lib/report-environment.js';
+import { createBookDownloads } from './lib/book-downloads.js';
+import { createProblemReport, appendProblemEvent, legacyProblemReport, projectProblemEvent } from './lib/problem-report.js';
 import { collectAssets } from './ui/assets.js';
 import { exerciseCaptureObservation, hasExerciseCapture } from './lib/exercise-capture.js';
 import { createProblemReportStore } from './lib/problem-report-store.js';
-import { createProblemReportCommands, isProblemReportCommand } from './lib/problem-report-commands.js';
 import { createBookWorkspaces, sourceBookKey } from './lib/book-workspaces.js';
 import { requestSource } from './lib/source-requests.js';
-import { cancelledCollection } from './lib/cancel-collection.js';
 import { recordDownloadResult } from './lib/record-download-result.js';
 import { readExportMetadata, saveExportSummary, readExportRecordPage, recordExportResult } from './lib/store.js';
 import { createExportWorkspaceCommands } from './lib/export-workspace-commands.js';
@@ -20,24 +23,26 @@ import { createExporterBinding } from './lib/exporter-binding.js';
 import { exporterBindingDiagnostic } from './lib/exporter-binding-diagnostics.js';
 import { collectionResumeInfo } from './lib/collection-resume.js';
 import { observePreservedCapture } from './lib/resume-capture.js';
-import { createSourceTabRecovery } from './lib/source-tab-recovery.js';
+import { createInlineCollectionRunner } from './lib/inline-collection-runner.js';
+import { createInlineExporterCommands, isInlineExporterCommand } from './lib/inline-exporter-commands.js';
 
 export function installBackground(chrome, { readWorkspace: readStored = readPersistent, updateWorkspace: updateStored = updatePersistent,
   releaseWorkspace: releaseStored = readStored === readPersistent ? releasePersistent : () => {},
-  resetWorkspace: resetStored = readStored === readPersistent ? resetPersistent : async (tabId, { book } = {}) => updateStored(tabId, previous => ({ ...createWorkspace(tabId), ...(book ? { book } : {}), exportRevision: (previous.exportRevision || 0) + 1 })),
+  resetWorkspace: resetStored = readStored === readPersistent ? resetPersistent : null,
   listWorkspaces: listStored = readStored === readPersistent ? listWorkspaceMetadata : async () => [],
   readExportMetadata: readExportMeta = readStored === readPersistent ? readExportMetadata : null,
   saveExportSummary: saveExportProjection = readStored === readPersistent ? saveExportSummary : null,
   readExportRecordPage: readExportPage = readStored === readPersistent ? readExportRecordPage : null,
   recordExportResult: saveExportResult = readStored === readPersistent ? recordExportResult : null } = {}) {
   const epochs = new Map();
-  const dataGenerations = new Map();
   const controllers = new Map();
+  const inlineRequestSignals = new Map();
   const captureIds = new Map();
   const begunLeases = new Map();
-  const collectionIntents = new Map();
   const leasePersistence = new Map();
   const sourceOriginsReady = hydrateSourceOrigins(chrome);
+  const journal = createRunJournal({ storage: chrome.storage.local || chrome.storage.session });
+  void journal.recover().catch(() => {});
   const problemReports = createProblemReportStore({ sessionStorage: chrome.storage.session });
   const catalogue = createBookWorkspaces({ storage: chrome.storage.local || chrome.storage.session,
     sessionStorage: chrome.storage.session, listLegacy: listStored });
@@ -54,20 +59,16 @@ export function installBackground(chrome, { readWorkspace: readStored = readPers
   const inventories = new Map();
   const summaries = new Map();
   const readWorkspace = async tabId => {
-    const generation = dataGenerations.get(tabId) || 0;
     if (!workspaces.has(tabId)) {
       const state = await readStored(tabId);
-      if ((dataGenerations.get(tabId) || 0) !== generation) throw stale();
       workspaces.set(tabId, state);
     }
     return workspaces.get(tabId);
   };
   const updateWorkspace = async (tabId, updater, expectedEpoch = epochOf(tabId), epochKey = tabId) => {
     assertEpoch(epochKey, expectedEpoch);
-    const generation = dataGenerations.get(tabId) || 0;
     const check = () => {
       assertEpoch(epochKey, expectedEpoch);
-      if ((dataGenerations.get(tabId) || 0) !== generation) throw stale();
     };
     let retained;
     try {
@@ -89,7 +90,7 @@ export function installBackground(chrome, { readWorkspace: readStored = readPers
     } catch (error) {
       // An updater may have prepared a changed root before the disk write
       // failed. Recover from the committed database on the next request.
-      if (epochOf(epochKey) === expectedEpoch && (dataGenerations.get(tabId) || 0) === generation) { workspaces.delete(tabId); summaries.delete(tabId); inventories.delete(tabId); }
+      if (epochOf(epochKey) === expectedEpoch) { workspaces.delete(tabId); summaries.delete(tabId); inventories.delete(tabId); }
       throw error;
     }
   };
@@ -134,8 +135,8 @@ export function installBackground(chrome, { readWorkspace: readStored = readPers
   const leaseKey = tabId => `collection:${tabId}`;
   const ownerKey = tabId => `collection-owner:${tabId}`;
   const pending = new Map();
-  const runMutations = new Set(['END_COLLECTION', 'SAVE_COLLECTION', 'START_CAPTURE', 'STOP_CAPTURE', 'CLEAR_CAPTURE', 'TAKE_SNAPSHOT', 'PREPARE_BOOK', 'OPEN_MATERIAL_ITEM', 'OPEN_CONFIRMED_LESSON', 'NAVIGATE_SOURCE', 'RETRY_SOURCE_NAVIGATION', 'RETRY_DEFINITION_REQUEST', 'PREPARE_SOURCE_REPLACEMENT']);
-  const mutations = new Set(['BEGIN_COLLECTION', 'END_COLLECTION', 'SAVE_COLLECTION', 'START_CAPTURE', 'STOP_CAPTURE', 'CLEAR_CAPTURE', 'RESET_CAPTURE', 'RECONNECT_SOURCE', 'TAKE_SNAPSHOT', 'PREPARE_BOOK', 'OPEN_MATERIAL_ITEM', 'OPEN_CONFIRMED_LESSON', 'NAVIGATE_SOURCE', 'RETRY_SOURCE_NAVIGATION', 'RETRY_DEFINITION_REQUEST', 'PREPARE_SOURCE_REPLACEMENT', 'BEGIN_PROBLEM_REPORT', 'APPEND_PROBLEM_EVENTS']);
+  const runMutations = new Set(['END_COLLECTION', 'SAVE_COLLECTION', 'START_CAPTURE', 'STOP_CAPTURE', 'CLEAR_CAPTURE', 'TAKE_SNAPSHOT', 'PREPARE_BOOK', 'OPEN_MATERIAL_ITEM', 'OPEN_CONFIRMED_LESSON', 'NAVIGATE_SOURCE', 'RETRY_SOURCE_NAVIGATION', 'RETRY_DEFINITION_REQUEST']);
+  const mutations = new Set(['BEGIN_COLLECTION', 'END_COLLECTION', 'SAVE_COLLECTION', 'START_CAPTURE', 'STOP_CAPTURE', 'CLEAR_CAPTURE', 'TAKE_SNAPSHOT', 'PREPARE_BOOK', 'OPEN_MATERIAL_ITEM', 'OPEN_CONFIRMED_LESSON', 'NAVIGATE_SOURCE', 'RETRY_SOURCE_NAVIGATION', 'RETRY_DEFINITION_REQUEST']);
   const issueWarnings = Object.freeze({
     response_too_large: 'Ответ с учебным материалом превышает допустимый размер и не сохранён. Полнота архива не подтверждена.',
     response_too_complex: 'Ответ с учебным материалом слишком сложный и не сохранён. Полнота архива не подтверждена.',
@@ -160,8 +161,10 @@ export function installBackground(chrome, { readWorkspace: readStored = readPers
     return value;
   };
   const exporterBinding = createExporterBinding(chrome);
-  let sourceTabRecovery;
-  const isOwnerTab = async (...args) => await exporterBinding.isOwner(...args) || Boolean(await sourceTabRecovery?.alternateOwner(...args));
+  const matchesInlineRun = (lease, run) => Boolean(run?.active && lease?.inlineRunId === run.id && lease.workspaceId === run.workspaceId);
+  const ownsLease = (tabId, lease) => lease.inlineRunId
+    ? matchesInlineRun(lease, inlineRunner.get(tabId))
+    : exporterBinding.isOwner(lease.ownerTabId, tabId, lease.workspaceId, lease.ownerDocumentId);
   const isDashboard = exporterBinding.isDashboard;
   chrome.webNavigation?.onBeforeNavigate?.addListener(event => {
     if (event.frameId === 0) exporterBinding.navigationStarted(event.tabId);
@@ -178,7 +181,6 @@ export function installBackground(chrome, { readWorkspace: readStored = readPers
   };
   const isSource = sender => sender.id === chrome.runtime.id && Number.isInteger(sender.tab?.id) &&
     sender.frameId === 0 && isSourceUrl(sender.url);
-  const problemReportCommand = createProblemReportCommands({ chrome, store: problemReports, readWorkspace, requireOwner, assertEpoch });
   const sourceNavigation = createSourceNavigation({ chrome, canonicalUrl: navigationUrl, bookKey: sourceBookKey,
     sendSource, onChange: tabId => { void notify(tabId).catch(() => {}); },
     async authorize(intent) {
@@ -186,46 +188,11 @@ export function installBackground(chrome, { readWorkspace: readStored = readPers
       const epoch = epochOf(intent.tabId), lease = await leaseRecord(intent.tabId);
       if (!lease || lease.collectionId !== intent.collectionId || lease.ownerTabId !== intent.ownerTabId ||
         (lease.workspaceId || null) !== (intent.workspaceId || null) || !await enabled(intent.tabId) ||
-        !await isOwnerTab(intent.ownerTabId, intent.tabId, intent.workspaceId, lease.ownerDocumentId)) throw stale();
+        !await ownsLease(intent.tabId, lease)) throw stale();
       if (lease.bookKey && lease.bookKey !== intent.bookKey) throw stale();
       if (intent.workspaceId && (await catalogue.get(intent.workspaceId))?.bookKey !== intent.bookKey) throw stale();
       assertEpoch(intent.tabId, epoch);
       return () => assertEpoch(intent.tabId, epoch);
-    } });
-
-  const revokeRecoverySource = async tabId => {
-    epochs.set(tabId, epochOf(tabId) + 1);
-    controllers.get(tabId)?.abort(); controllers.delete(tabId);
-    captureIds.set(tabId, null);
-    await Promise.all([sessionKey(tabId), captureKey(tabId)].map(key => chrome.storage.session.remove(key)));
-  };
-  sourceTabRecovery = createSourceTabRecovery({ chrome, navigation: sourceNavigation, exporterBinding, catalogue,
-    readLease: leaseRecord, revoke: revokeRecoverySource,
-    async activate(record) {
-      for (const tabId of [record.oldTabId, record.newTabId]) {
-        const current = await leaseRecord(tabId);
-        if (current && current.collectionId !== record.collectionId) throw stale();
-      }
-      const lease = { ...record.lease, storageId: record.lease.storageId ?? record.oldTabId };
-      await chrome.storage.session.set({ [leaseKey(record.newTabId)]: lease, [ownerKey(record.ownerTabId)]: record.newTabId,
-        [sessionKey(record.newTabId)]: true, [captureKey(record.newTabId)]: record.captureId });
-      captureIds.set(record.newTabId, record.captureId); begunLeases.set(record.newTabId, lease);
-      await catalogue.update(record.workspaceId, { sourceTabId: record.newTabId });
-      begunLeases.delete(record.oldTabId); collectionIntents.delete(record.oldTabId);
-      await chrome.storage.session.remove(leaseKey(record.oldTabId));
-    },
-    async rollback(record) {
-      for (const tabId of [record.oldTabId, record.newTabId]) {
-        const current = await leaseRecord(tabId);
-        if (current && current.collectionId !== record.collectionId) return;
-      }
-      for (const tabId of [record.oldTabId, record.newTabId]) {
-        begunLeases.delete(tabId); collectionIntents.delete(tabId);
-        await chrome.storage.session.remove(leaseKey(tabId));
-      }
-      await chrome.storage.session.remove(ownerKey(record.ownerTabId));
-      const state = await updateWorkspace(record.lease.storageId ?? record.oldTabId, cancelledCollection);
-      await catalogue.update(record.workspaceId, { state });
     } });
 
   async function captureIdFor(tabId) {
@@ -276,14 +243,17 @@ export function installBackground(chrome, { readWorkspace: readStored = readPers
   }
   async function sendSource(tabId, message, expectedEpoch = epochOf(tabId)) {
     assertEpoch(tabId, expectedEpoch);
-    const signal = controllerFor(tabId).signal;
+    const sourceSignal = controllerFor(tabId).signal;
+    const runSignal = inlineRequestSignals.get(tabId);
+    const signal = runSignal ? AbortSignal.any([sourceSignal, runSignal]) : sourceSignal;
     let response;
     try {
       response = await requestSource(() => chrome.tabs.sendMessage(tabId, message), { signal, timeoutMs: message.sourceTimeoutMs });
       assertEpoch(tabId, expectedEpoch);
     } catch (error) {
       assertEpoch(tabId, expectedEpoch);
-      if (/could not establish connection|receiving end does not exist|message port closed|asynchronous response|extension context invalidated|the page keeping the extension port is moved into back\/forward cache, so the message channel is closed\.?/i.test(error?.message || '')) throw sourceError('source_disconnected');
+      if (/receiving end does not exist/i.test(error?.message || '')) throw Object.assign(sourceError('source_disconnected'), { notDelivered: true });
+      if (/could not establish connection|message port closed|asynchronous response|extension context invalidated|the page keeping the extension port is moved into back\/forward cache, so the message channel is closed\.?/i.test(error?.message || '')) throw sourceError('source_disconnected');
       throw error;
     }
     if (response == null) throw sourceError('source_disconnected');
@@ -329,11 +299,13 @@ export function installBackground(chrome, { readWorkspace: readStored = readPers
     assertEpoch(tabId, expectedEpoch);
     if (!lease) return null;
     try {
-      if (!await isOwnerTab(lease.ownerTabId, tabId, lease.workspaceId, lease.ownerDocumentId)) throw new Error('Owner navigated away');
+      if (!await ownsLease(tabId, lease)) throw new Error('Owner navigated away');
     }
     catch {
       assertEpoch(tabId, expectedEpoch);
-      await releaseLease(tabId, lease, true, expectedEpoch);
+      await releaseLease(tabId, lease, lease.inlineRunId && !inlineRunner.get(tabId)
+        ? 'Обработчик сбора перезапущен. Последняя подтверждённая операция сохранена в диагностике.'
+        : true, expectedEpoch);
       if (requesterId === lease.ownerTabId) throw new Error('Окно обхода закрыто. Повторно откройте расширение.');
       return null;
     }
@@ -356,51 +328,141 @@ export function installBackground(chrome, { readWorkspace: readStored = readPers
     const candidates = entries.filter(entry => entry.bookKey === sourceBookKey(current.url));
     let active;
     for (const candidate of candidates) {
+      const run = inlineRunner.get(candidate.sourceTabId);
+      if (run?.active && run.workspaceId === candidate.workspaceId) { active = candidate; break; }
       const lease = Number.isInteger(candidate.sourceTabId) && await leaseRecord(candidate.sourceTabId);
       if (lease?.workspaceId === candidate.workspaceId) { active = candidate; break; }
     }
     if (active) return active;
     return catalogue.resolve({ sourceTabId: tabId, url: current.url });
   }
+  async function exportRecords(storageId, message) {
+    if (readExportPage) return readExportPage(storageId, message);
+    const state = await readWorkspace(storageId), revision = state.exportRevision || 0;
+    if (!Number.isSafeInteger(message.revision) || message.revision !== revision) throw Object.assign(new Error('Собранные материалы изменились во время подготовки архива. Повторите скачивание.'), { code: 'export_changed' });
+    if (!['snapshots', 'captures'].includes(message.kind) || !Number.isSafeInteger(message.offset) || message.offset < 0 ||
+      !Number.isSafeInteger(message.limit) || message.limit < 1 || message.limit > 32 || message.offset > state[message.kind].length) throw new Error('Недопустимая страница исходных записей.');
+    const sourceRecords = state[message.kind], records = [];
+    let bytes = 0;
+    for (const record of sourceRecords.slice(message.offset, message.offset + message.limit)) {
+      const size = new TextEncoder().encode(JSON.stringify(record)).length;
+      if (records.length && bytes + size > 12 * 1024 * 1024) break;
+      if (size > 12 * 1024 * 1024) throw new Error('Сохранённая запись слишком большая для передачи браузером. Начните новый сбор обновлённым расширением.');
+      records.push(record); bytes += size;
+    }
+    return { ok: true, records, nextOffset: message.offset + records.length, total: sourceRecords.length, revision };
+  }
+  const downloads = createBookDownloads({ chrome, journal, reportEnvironment, reports: problemReports, readPage: exportRecords,
+    exportInfo: exportCommands.info,
+    async recordResult(job, result) {
+      const state = saveExportResult ? await saveExportResult(job.storageId, result)
+        : await updateWorkspace(job.storageId, previous => recordDownloadResult(previous, result));
+      if (saveExportResult) {
+        workspaces.delete(job.storageId); summaries.delete(job.storageId); inventories.delete(job.storageId); releaseStored(job.storageId);
+      }
+      await catalogue.update(job.workspaceId, { state });
+    },
+    async diagnosticReport(workspace, retained, navigation) {
+      const book = workspace.book || { rootUrl: retained.collection?.rootUrl, title: retained.collection?.title };
+      const entry = await journal.latest(workspace.workspaceId);
+      if (entry) {
+        const report = journalReport(entry);
+        if (navigation?.blocked) {
+          // This observation belongs to the current page, which can have changed since the recorded run.
+          report.currentPage = projectProblemEvent({ stage: 'connection', status: 'failed', reason: 'navigation_blocked',
+            url: navigation.url, blockedReasonCode: navigation.blockedReasonCode, lessonButton: navigation.lessonButton });
+        }
+        return report;
+      }
+      const saved = await problemReports.get(workspace.workspaceId);
+      const options = { book, extensionVersion: chrome.runtime.getManifest?.().version, collectionDiagnostics: retained.collection?.diagnostics };
+      let report = saved?.report ? createProblemReport({ ...saved.report, ...(options.collectionDiagnostics ? { collectionDiagnostics: options.collectionDiagnostics } : {}) })
+        : legacyProblemReport(options) || createProblemReport(options);
+      if (navigation?.blocked) report = appendProblemEvent(report, { stage: navigation.kind === 'lesson' ? 'open_section' : 'book',
+        status: 'failed', reason: 'navigation_blocked', url: navigation.url, blockedReasonCode: navigation.blockedReasonCode, lessonButton: navigation.lessonButton });
+      return report;
+    },
+  });
+
+  const inlineOperations = new Set(['GET_NAVIGATION', 'BEGIN_COLLECTION', 'CLEAR_CAPTURE', 'SAVE_COLLECTION', 'START_CAPTURE',
+    'STOP_CAPTURE', 'END_COLLECTION', 'GET_SOURCE_STATUS', 'GET_STATE', 'NAVIGATE_SOURCE', 'PREPARE_BOOK', 'OPEN_MATERIAL_ITEM',
+    'OPEN_CONFIRMED_LESSON', 'TAKE_SNAPSHOT', 'RETRY_SOURCE_NAVIGATION', 'RETRY_DEFINITION_REQUEST']);
+  const inlineRunner = createInlineCollectionRunner({
+    journal, extensionVersion: chrome.runtime.getManifest?.().version,
+    request(run, type, payload) {
+      if (!inlineOperations.has(type)) throw stale();
+      const tabId = run.sourceTabId, epoch = epochOf(tabId);
+      return enqueue(tabId, async () => {
+        if (inlineRunner.get(tabId) !== run || !run.active) throw stale();
+        const cleanup = ['STOP_CAPTURE', 'END_COLLECTION', 'SAVE_COLLECTION'].includes(type);
+        const signal = run.controller.signal;
+        if (!cleanup && signal.aborted) throw signal.reason;
+        if (!cleanup) inlineRequestSignals.set(tabId, signal);
+        try {
+          const response = await handle({ ...payload, type, tabId, workspaceId: run.workspaceId }, null, epoch, run);
+          if (!response?.ok) throw Object.assign(new Error(response?.error || 'Команда сбора не выполнена.'), {
+            code: response?.code, blockedReasonCode: response?.blockedReasonCode, lessonButton: response?.lessonButton,
+            networkError: navigationErrorCode(response?.networkError), navigation: navigationDiagnostic(response?.navigation),
+            expectedUrl: navigationUrl(response?.expectedUrl), observedUrl: navigationUrl(response?.observedUrl),
+          });
+          return response;
+        } finally {
+          if (!cleanup) inlineRequestSignals.delete(tabId);
+        }
+      });
+    },
+    async onFinish(run) {
+      await enqueue(run.sourceTabId, async () => {
+        const lease = await leaseRecord(run.sourceTabId);
+        if (matchesInlineRun(lease, run)) {
+          await releaseLease(run.sourceTabId, lease, 'Сбор прерван. Подтверждённые разделы сохранены.');
+        }
+      });
+
+    },
+  });
+  const inlineExporter = createInlineExporterCommands({ chrome, isSource, navigationUrl, source, readWorkspace, catalogue,
+    readExportState: async id => workspaces.get(id) || await exportCommands.readSummary(id) || await readWorkspace(id),
+    runner: inlineRunner, activeLease, problemReports, journal, downloads, sendSource, enqueue });
+
   const openingExporters = new Map();
   chrome.action.onClicked.addListener(tab => {
+    const startedAt = new Date().toISOString();
+    const permission = downloads.toolbarPermission(tab);
+    if (permission) return permission.catch(() => {});
     const preparingSource = prepareSourceSite(chrome, tab);
     void preparingSource.catch(() => {});
     const open = async () => {
       await sourceOriginsReady;
       await preparingSource;
-      if (!sourceBookKey(tab.url)) return chrome.tabs.create({ url: chrome.runtime.getURL('exporter.html') });
+      if (await downloads.restoreToolbarPermission(tab)) return;
       const workspace = await resolveWorkspace(tab.id);
-      const lease = await activeLease(workspace.sourceTabId);
-      const exporterTabId = lease?.workspaceId === workspace.workspaceId ? lease.ownerTabId : workspace.exporterTabId;
-      if (Number.isInteger(exporterTabId)) {
-        const previous = await exporterBinding.requireOwner(exporterTabId, workspace.sourceTabId, workspace.workspaceId).catch(() => null);
-        if (previous &&
-            new URL(previous.url).searchParams.get('tab') === String(workspace.sourceTabId)) {
-          await chrome.tabs.update(previous.id, { active: true });
-          if (chrome.windows?.update && Number.isInteger(previous.windowId)) await chrome.windows.update(previous.windowId, { focused: true });
-          return;
-        }
-      }
-      const url = chrome.runtime.getURL(`exporter.html?workspace=${workspace.workspaceId}&tab=${workspace.sourceTabId}`);
-      const created = await chrome.tabs.create({ url });
-      if (Number.isInteger(created?.id)) await catalogue.update(workspace.workspaceId, { exporterTabId: created.id });
+      const sourceId = workspace.sourceTabId;
+      if (sourceId !== tab.id) await chrome.tabs.update(sourceId, { active: true });
+      if (!await inlineExporter.activate(sourceId, workspace)) throw sourceError('source_disconnected');
+      await chrome.action.setBadgeText?.({ tabId: tab.id, text: '' });
+      await chrome.action.setTitle?.({ tabId: tab.id, title: 'exporter' });
     };
     const key = sourceBookKey(tab.url) || 'no-book';
     const operation = (openingExporters.get(key) || Promise.resolve()).catch(() => {}).then(open);
     openingExporters.set(key, operation);
     const clear = () => { if (openingExporters.get(key) === operation) openingExporters.delete(key); };
     operation.then(clear, clear);
-    return operation.catch(error => {
-      const code = ['source_unsupported', 'permission_denied'].includes(error?.code) ? error.code : 'source_unavailable';
-      return chrome.tabs.create({ url: chrome.runtime.getURL(`exporter.html?sourceError=${code}`) });
+    return operation.catch(async error => {
+      await Promise.allSettled([
+        recordConnectionFailure(journal, tab, startedAt, error.code, chrome.runtime.getManifest?.().version),
+        chrome.action.setBadgeText?.({ tabId: tab.id, text: '!' }),
+        chrome.action.setTitle?.({ tabId: tab.id, title: error.code === 'permission_denied' ? error.message
+          : 'Откройте содержание книги, обновите страницу и нажмите значок экспортёра.' }),
+      ]);
     });
   });
   chrome.tabs.onRemoved.addListener(tabId => {
     exporterBinding.invalidate(tabId);
+    const inline = inlineRunner.get(tabId);
+    if (inline?.active) inlineRunner.stop(tabId, inline.workspaceId, 'tab_closed');
     void sourceNavigation.clear(tabId).catch(() => {});
     const cleanup = async () => {
-      await sourceTabRecovery.discard(tabId);
       const ownedSource = (await chrome.storage.session.get(ownerKey(tabId)))[ownerKey(tabId)];
       try {
         if (Number.isInteger(ownedSource)) {
@@ -416,10 +478,12 @@ export function installBackground(chrome, { readWorkspace: readStored = readPers
           else await chrome.storage.session.remove(sessionKey(tabId));
         });
       } finally {
+        inlineRunner.forget(tabId);
+        await inlineExporter.clear(tabId);
         // Retain the committed book on disk for download, while releasing its
         // potentially large worker cache after the final lease update.
         const entries = await catalogue.list();
-        const scoped = entries.filter(entry => entry.sourceTabId === tabId || entry.exporterTabId === tabId || entry.sourceTabId === ownedSource);
+        const scoped = entries.filter(entry => entry.sourceTabId === tabId || entry.sourceTabId === ownedSource);
         for (const id of new Set([tabId, ownedSource, ...scoped.map(entry => entry.storageId)])) {
           if (id == null) continue;
           const retained = workspaces.has(id);
@@ -432,15 +496,18 @@ export function installBackground(chrome, { readWorkspace: readStored = readPers
   });
   chrome.tabs.onUpdated?.addListener((tabId, changeInfo) => {
     if (!changeInfo.url && !['loading', 'complete'].includes(changeInfo.status)) return;
+    const run = inlineRunner.get(tabId);
+    if (run?.active && /^https?:\/\//.test(changeInfo.url || '') && sourceBookKey(changeInfo.url) !== sourceBookKey(run.book.rootUrl)) {
+      inlineRunner.stop(tabId, run.workspaceId, 'source_left_page');
+    }
     const cleanup = async () => {
-      if (!await sourceTabRecovery.acceptsOwnerUrl(tabId, changeInfo)) exporterBinding.invalidate(tabId, changeInfo);
+      exporterBinding.invalidate(tabId, changeInfo);
       if (!changeInfo.url && changeInfo.status !== 'loading') return;
-      await sourceTabRecovery.discard(tabId);
       const sourceTabId = (await chrome.storage.session.get(ownerKey(tabId)))[ownerKey(tabId)];
       if (!Number.isInteger(sourceTabId)) return;
       await enqueue(sourceTabId, async () => {
         const lease = await leaseRecord(sourceTabId);
-        if (lease?.ownerTabId === tabId && !await isOwnerTab(tabId, sourceTabId, lease.workspaceId, lease.ownerDocumentId)) await releaseLease(sourceTabId, lease, true);
+        if (lease?.ownerTabId === tabId && !lease.inlineRunId && !await ownsLease(sourceTabId, lease)) await releaseLease(sourceTabId, lease, true);
       });
     };
     void cleanup().catch(() => {});
@@ -455,146 +522,25 @@ export function installBackground(chrome, { readWorkspace: readStored = readPers
     }
   }
 
-  async function resetCapture(message, sender, authorized) {
-    const tabId = message.tabId;
-    const workspace = message.workspaceId ? await resolveWorkspace(null, message.workspaceId) : null;
-    const storageId = workspace?.storageId ?? tabId;
-    if (!isDashboard(sender) || !Number.isSafeInteger(tabId) || tabId <= 0) throw stale();
-    await requireOwner(sender, tabId, workspace?.workspaceId, message.type);
-    const sourceLease = await leaseRecord(tabId);
-    const lease = sourceLease && (!workspace || sourceLease.workspaceId === workspace.workspaceId) ? sourceLease : null;
-    if (lease && lease.ownerTabId !== sender.tab.id) {
-      if (await isOwnerTab(lease.ownerTabId, tabId, lease.workspaceId, lease.ownerDocumentId)) throw new Error('Эта вкладка уже собирается в другом окне экспортера. Остановите обход в том окне.');
-    }
-    let book;
-    let requireStoredBook = false;
-    if (message.book !== undefined) {
-      const value = message.book;
-      if (!value || typeof value.title !== 'string' || value.title.length > 500 || typeof value.rootUrl !== 'string' ||
-        value.rootUrl.length > 2048 || !/^\/cabinet\/(?:school|teacher)\/materials\/book\/\d+\/content\/?$/.test(new URL(navigationUrl(value.rootUrl) || 'https://invalid/').pathname)) throw new Error('Не удалось определить выбранный учебник.');
-      book = { title: value.title.trim(), rootUrl: navigationUrl(value.rootUrl) };
-      if (workspace && sourceBookKey(book.rootUrl) !== workspace.bookKey) throw new Error('Сохранённые материалы относятся к другой книге.');
-      let current;
-      try { current = await chrome.tabs.get(tabId); } catch { /* A closed source can still be reset. */ }
-      if (current && isSourceUrl(current.url)) {
-        const actual = new URL(current.url), selected = new URL(book.rootUrl);
-        requireStoredBook = actual.origin !== selected.origin || actual.pathname.match(/\/book\/(\d+)/)?.[1] !== selected.pathname.match(/\/book\/(\d+)/)?.[1];
-      }
-    }
-    if (workspace) { book ||= workspace.book || undefined; requireStoredBook = false; }
-    await captureIdFor(tabId);
-    const captureId = captureIds.get(tabId);
-    const begun = begunLeases.get(tabId);
-    const latestLease = begun && (!workspace || begun.workspaceId === workspace.workspaceId) ? begun : lease;
-    if (latestLease && latestLease.collectionId !== lease?.collectionId && latestLease.ownerTabId !== sender.tab.id) throw new Error('Эта вкладка уже собирается в другом окне экспортера. Остановите обход в том окне.');
-    authorized?.();
-    const affectsSource = !workspace || !sourceLease || sourceLease.workspaceId === workspace.workspaceId;
-    const epoch = epochOf(tabId) + (affectsSource ? 1 : 0);
-    if (affectsSource) {
-      epochs.set(tabId, epoch);
-      await sourceNavigation.clear(tabId);
-      captureIds.set(tabId, null);
-      begunLeases.delete(tabId);
-      controllers.get(tabId)?.abort();
-      controllers.delete(tabId);
-      // Guarded by the previous capture ID: a delayed stop cannot stop a new run.
-      void chrome.tabs.sendMessage(tabId, { type: 'CAPTURE_STOP', captureId }).catch(() => {});
-      const removals = [sessionKey(tabId), captureKey(tabId), leaseKey(tabId), ownerKey(sender.tab.id)];
-      if (latestLease) removals.push(ownerKey(latestLease.ownerTabId));
-      await Promise.all(removals.map(key => chrome.storage.session.remove(key)));
-    }
-    dataGenerations.set(storageId, (dataGenerations.get(storageId) || 0) + 1);
-    workspaces.delete(storageId); summaries.delete(storageId); inventories.delete(storageId);
-    assertEpoch(tabId, epoch);
-    let state;
-    try { state = await resetStored(storageId, { book, requireStoredBook }); }
-    catch (error) {
-      // A rejected atomic book guard leaves the old dataset intact. The run was
-      // already revoked, so its last running report must not appear to continue.
-      if (epochOf(tabId) === epoch) {
-        try {
-          await updateWorkspace(storageId, previous => previous.collection?.status === 'running' ? {
-            ...previous, collection: { ...previous.collection, status: 'cancelled', finishedAt: new Date().toISOString(),
-              warnings: [...new Set([...(previous.collection.warnings || []), 'Сброс не выполнен. Обход остановлен; сохранённые материалы доступны.'])] },
-          } : previous, epoch, tabId);
-        } catch { /* Retain the reset error if the disk also rejects cancellation. */ }
-      }
-      throw error;
-    }
-    assertEpoch(tabId, epoch);
-    workspaces.set(storageId, state);
-    summaries.delete(storageId); inventories.delete(storageId);
-    let diagnosticStorageError = false;
-    try { await problemReports.clear(workspace?.workspaceId || tabId); }
-    catch { diagnosticStorageError = true; }
-    assertEpoch(tabId, epoch);
-    if (workspace) await catalogue.update(workspace.workspaceId, { state });
-    await notify(tabId, workspace?.workspaceId);
-    return { ok: true, state: { ...state, enabled: false, collectionLocked: false },
-      ...(diagnosticStorageError ? { diagnosticStorageError: true } : {}) };
-  }
-
-  async function cancelCollection(message, sender, authorized) {
-    const tabId = message.tabId;
-    if (!isDashboard(sender) || !Number.isSafeInteger(tabId) || tabId <= 0) throw stale();
-    const preflight = collectionIntents.get(tabId);
-    const active = begunLeases.get(tabId) || await leaseRecord(tabId);
-    if (!active && !begunLeases.has(tabId) && preflight && collectionIntents.get(tabId) === preflight &&
-      preflight.ownerTabId === sender.tab.id && preflight.documentId === sender.documentId &&
-      (preflight.workspaceId || null) === (message.workspaceId || null) && preflight.requestId === message.requestId) {
-      assertEpoch(tabId, preflight.epoch);
-      authorized?.();
-      epochs.set(tabId, preflight.epoch + 1);
-      collectionIntents.delete(tabId);
-      controllers.get(tabId)?.abort(); controllers.delete(tabId);
-      await sourceNavigation.clear(tabId);
-      await notify(tabId, message.workspaceId);
-      return { ok: true, cancelled: true };
-    }
-    const workspace = message.workspaceId ? await resolveWorkspace(null, message.workspaceId) : null;
-    await requireOwner(sender, tabId, workspace?.workspaceId, message.type);
-    const lease = await leaseRecord(tabId);
-    const intent = begunLeases.get(tabId) || lease || collectionIntents.get(tabId);
-    if (!intent) return { ok: true, cancelled: false };
-    if (intent.ownerTabId !== sender.tab.id || intent.ownerDocumentId && intent.ownerDocumentId !== sender.documentId ||
-      intent.documentId && intent.documentId !== sender.documentId || workspace && intent.workspaceId !== workspace.workspaceId ||
-      message.collectionId && message.collectionId !== intent.collectionId ||
-      message.requestId && message.requestId !== intent.requestId) throw stale();
-    if (!message.collectionId && !message.requestId && !collectionIntents.has(tabId)) throw stale();
-    authorized?.();
-    const epoch = epochOf(tabId) + 1;
-    epochs.set(tabId, epoch);
-    await sourceNavigation.clear(tabId);
-    controllers.get(tabId)?.abort(); controllers.delete(tabId);
-    const captureId = captureIds.get(tabId) ?? await captureIdFor(tabId);
-    captureIds.set(tabId, null); begunLeases.delete(tabId); collectionIntents.delete(tabId);
-    void chrome.tabs.sendMessage(tabId, { type: 'CAPTURE_STOP', captureId }).catch(() => {});
-    await Promise.all([sessionKey(tabId), captureKey(tabId), leaseKey(tabId), ownerKey(sender.tab.id)].map(key => chrome.storage.session.remove(key)));
-    assertEpoch(tabId, epoch);
-    const storageId = workspace?.storageId ?? tabId;
-    dataGenerations.set(storageId, (dataGenerations.get(storageId) || 0) + 1);
-    workspaces.delete(storageId); summaries.delete(storageId); inventories.delete(storageId);
-    const state = await updateWorkspace(storageId, cancelledCollection, epoch, tabId);
-    if (workspace) await catalogue.update(workspace.workspaceId, { state });
-    await notify(tabId, workspace?.workspaceId);
-    return { ok: true, cancelled: true, state: { ...summary(storageId, state), enabled: false, collectionLocked: false } };
-  }
-
-  async function handle(message, sender, expectedEpoch, expectedIntent) {
-    const tabIdForEpoch = isSource(sender) ? sender.tab.id : message.tabId;
+  async function handle(message, sender, expectedEpoch, inlineRun) {
+    const senderTabId = inlineRun?.sourceTabId ?? sender?.tab?.id;
+    const tabIdForEpoch = !inlineRun && isSource(sender) ? senderTabId : message.tabId;
     const assertPreflight = () => {
       assertEpoch(tabIdForEpoch, expectedEpoch);
-      if (expectedIntent && collectionIntents.get(tabIdForEpoch) !== expectedIntent) throw stale();
     };
     assertPreflight();
     let workspace = null;
-    if (message.workspaceId && message.type !== 'RESOLVE_WORKSPACE') {
+    if (inlineRun) {
+      workspace = await resolveWorkspace(null, inlineRun.workspaceId);
+      if (workspace.sourceTabId !== inlineRun.sourceTabId || workspace.bookKey !== sourceBookKey(inlineRun.book.rootUrl)) throw stale();
+      assertPreflight();
+    } else if (message.workspaceId) {
       if (!isDashboard(sender)) throw new Error('Недоступная команда.');
       workspace = await resolveWorkspace(null, message.workspaceId);
       await requireOwner(sender, message.tabId, workspace.workspaceId, message.type);
       assertPreflight();
     } else if (isDashboard(sender)) {
-      await requireOwner(sender, message.type === 'RESOLVE_WORKSPACE' ? undefined : message.tabId, undefined, message.type);
+      await requireOwner(sender, message.tabId, undefined, message.type);
       assertPreflight();
     } else if (isSource(sender)) {
       const lease = await leaseRecord(sender.tab.id);
@@ -647,133 +593,97 @@ export function installBackground(chrome, { readWorkspace: readStored = readPers
       await notify(sender.tab.id);
       return { ok: true, ...(exerciseCapture ? { exerciseCapture } : {}) };
     }
-    if (!isDashboard(sender)) return { ok: false, error: 'Недоступная команда.' };
-    if (message.type === 'RESOLVE_WORKSPACE') {
-      const selected = await resolveWorkspace(message.tabId, message.selectedWorkspaceId || message.workspaceId);
-      const lease = Number.isInteger(selected.sourceTabId) ? await activeLease(selected.sourceTabId) : null;
-      const ownerTabId = lease?.workspaceId === selected.workspaceId ? lease.ownerTabId : null;
-      if (Number.isInteger(sender.tab?.id) && !ownerTabId) await catalogue.update(selected.workspaceId, { exporterTabId: sender.tab.id });
-      return { ok: true, workspaceId: selected.workspaceId, sourceTabId: selected.sourceTabId, bookKey: selected.bookKey, book: selected.book, ...(ownerTabId ? { ownerTabId } : {}) };
-    }
+    if (!inlineRun && !isDashboard(sender)) return { ok: false, error: 'Недоступная команда.' };
     const tabId = message.tabId;
     if (!Number.isInteger(tabId) || tabId <= 0) throw new Error('Откройте учебные материалы и нажмите значок расширения в этой вкладке.');
-    const sourceLease = await activeLease(tabId, sender.tab?.id, expectedEpoch);
+    const sourceLease = await activeLease(tabId, senderTabId, expectedEpoch);
     const lease = sourceLease && (!workspace || sourceLease.workspaceId === workspace.workspaceId) ? sourceLease : null;
-    if (workspace && mutations.has(message.type) && !isProblemReportCommand(message.type) && !['SAVE_COLLECTION', 'STOP_CAPTURE', 'END_COLLECTION', 'RETRY_SOURCE_NAVIGATION'].includes(message.type)) {
+    if (workspace && mutations.has(message.type) && !['SAVE_COLLECTION', 'STOP_CAPTURE', 'END_COLLECTION', 'RETRY_SOURCE_NAVIGATION'].includes(message.type)) {
       if (workspace.sourceTabId !== tabId) throw Object.assign(new Error('Эта книга открыта в другой вкладке. Перейдите в неё и нажмите значок расширения.'), { code: 'source_changed' });
       if (sourceLease && sourceLease.workspaceId !== workspace.workspaceId) throw new Error('Эта вкладка уже собирает другую книгу. Дождитесь завершения или откройте книгу в отдельной вкладке.');
       const current = await source(tabId);
       if (sourceBookKey(current.url) !== workspace.bookKey) throw Object.assign(new Error('В исходной вкладке открыта другая книга. Откройте нужную книгу и нажмите значок расширения.'), { code: 'source_changed' });
     }
-    if (lease && mutations.has(message.type) && lease.ownerTabId !== sender.tab?.id) throw new Error('Эта вкладка уже собирается в другом окне экспортера. Остановите обход в том окне.');
+    if (mutations.has(message.type)) {
+      if (!inlineRun && inlineRunner.get(tabId)?.active) {
+        throw Object.assign(new Error('Сбор уже идёт в панели книги.'), { code: 'collection_locked' });
+      }
+      if (inlineRun ? sourceLease && !matchesInlineRun(sourceLease, inlineRun) : lease && lease.ownerTabId !== senderTabId) {
+        throw new Error('Эта вкладка уже собирается в другом окне экспортера. Остановите обход в том окне.');
+      }
+    }
     if (runMutations.has(message.type) && (!lease || !lease.collectionId || message.collectionId !== lease.collectionId)) throw stale();
     // A message sent just before the owner navigated away can arrive after its
     // lease cleanup. It must not restore a running report or restart capture.
-    if (!lease && mutations.has(message.type) && Number.isInteger(sender.tab?.id)) {
+    if (!inlineRun && !lease && mutations.has(message.type) && Number.isInteger(senderTabId)) {
       await requireOwner(sender, tabId, workspace?.workspaceId, message.type);
-    }
-    if (isProblemReportCommand(message.type)) {
-      if (message.type === 'BEGIN_PROBLEM_REPORT' && message.kind === 'collection' && !lease) throw stale();
-      return problemReportCommand({ ...message, ...(workspace ? { storageId, workspaceId: workspace.workspaceId } : {}) }, sender, expectedEpoch);
     }
     switch (message.type) {
       case 'BEGIN_COLLECTION': {
-        if (sourceTabRecovery.busy(sender.tab?.id)) throw Object.assign(new Error('Дождитесь завершения переноса вкладки и повторите сбор.'), { code: 'source_loading' });
         if (message.mode !== undefined && !['new', 'resume'].includes(message.mode)) throw new Error('Неизвестный режим сбора.');
-        const ownerTabId = sender.tab?.id;
+        const ownerTabId = senderTabId;
         if (!Number.isInteger(ownerTabId) || ownerTabId <= 0) throw new Error('Обход должен запускаться из вкладки экспортера.');
-        await requireOwner(sender, tabId, workspace?.workspaceId, message.type);
+        if (!inlineRun) await requireOwner(sender, tabId, workspace?.workspaceId, message.type);
         const currentSource = await source(tabId);
         const previousSource = (await chrome.storage.session.get(ownerKey(ownerTabId)))[ownerKey(ownerTabId)];
         if (Number.isInteger(previousSource) && previousSource !== tabId && await activeLease(previousSource)) throw new Error('В этом окне уже запущен обход другого источника.');
         const previousPersistence = leasePersistence.get(tabId);
         if (previousPersistence) await previousPersistence;
         assertPreflight();
+        if (inlineRun?.controller.signal.aborted) throw inlineRun.controller.signal.reason;
         if (message.mode === 'resume') {
           const retained = await readWorkspace(storageId);
           if (retained.collection?.status === 'finished' || retained.dropped || !collectionResumeInfo(retained).available || sourceBookKey(retained.collection?.rootUrl) !== sourceBookKey(currentSource.url)) {
             throw Object.assign(new Error('Нет подтверждённого сохранённого сбора этой книги для продолжения.'), { code: 'resume_unavailable' });
           }
           assertPreflight();
+        if (inlineRun?.controller.signal.aborted) throw inlineRun.controller.signal.reason;
         }
         const collectionId = lease?.collectionId || crypto.randomUUID();
-        const scoped = { ownerTabId, ownerDocumentId: sender.documentId, collectionId, mode: message.mode === 'resume' ? 'resume' : 'new', bookKey: workspace?.bookKey || sourceBookKey(currentSource.url),
+        const scoped = { ownerTabId, ...(inlineRun ? { inlineRunId: inlineRun.id } : { ownerDocumentId: sender.documentId }),
+          collectionId, mode: message.mode === 'resume' ? 'resume' : 'new', bookKey: workspace?.bookKey || sourceBookKey(currentSource.url),
           ...(message.requestId ? { requestId: message.requestId } : {}), ...(workspace ? { workspaceId: workspace.workspaceId, storageId } : {}) };
         begunLeases.set(tabId, scoped);
         const persisted = chrome.storage.session.set({ [leaseKey(tabId)]: scoped, [ownerKey(ownerTabId)]: tabId }).then(async () => {
-          if (epochOf(tabId) === expectedEpoch) return;
+          if (epochOf(tabId) === expectedEpoch && !inlineRun?.controller.signal.aborted) return;
+          if (begunLeases.get(tabId) === scoped) begunLeases.delete(tabId);
           const late = await leaseRecord(tabId);
           if (late?.collectionId === collectionId) await Promise.all([leaseKey(tabId), ownerKey(ownerTabId)].map(key => chrome.storage.session.remove(key)));
         });
         leasePersistence.set(tabId, persisted);
         try { await persisted; } finally { if (leasePersistence.get(tabId) === persisted) leasePersistence.delete(tabId); }
         assertPreflight();
-        collectionIntents.delete(tabId);
+        if (inlineRun?.controller.signal.aborted) throw inlineRun.controller.signal.reason;
         return { ok: true, collectionId };
       }
       case 'END_COLLECTION': {
         if (lease) await releaseLease(tabId, lease, 'Обход остановлен. Сохранённые данные доступны для скачивания.', expectedEpoch);
-        const recovery = await sourceTabRecovery.read(sender.tab?.id);
-        if (recovery && recovery.phase !== 'aborted' && recovery.collectionId === message.collectionId) return sourceTabRecovery.abort(message, sender);
         return { ok: true };
       }
-      case 'GET_SOURCE': return { ok: true, source: await source(tabId) };
       case 'GET_SOURCE_STATUS': {
-        await requireOwner(sender, tabId, workspace?.workspaceId, message.type);
-        if (message.collectionId && (!lease || message.collectionId !== lease.collectionId || lease.ownerTabId !== sender.tab?.id)) throw stale();
-        return { ok: true, sourceStatus: await sourceNavigation.status({ tabId, ownerTabId: sender.tab?.id,
-          collectionId: lease?.collectionId, workspaceId: workspace?.workspaceId, bookKey: workspace?.bookKey || lease?.bookKey }, message.transitionId) };
+        if (!inlineRun) await requireOwner(sender, tabId, workspace?.workspaceId, message.type);
+        if (message.collectionId && (!lease || message.collectionId !== lease.collectionId || lease.ownerTabId !== senderTabId)) throw stale();
+        return { ok: true, sourceStatus: await sourceNavigation.status({ tabId, ownerTabId: senderTabId,
+          collectionId: lease?.collectionId, workspaceId: workspace?.workspaceId, bookKey: workspace?.bookKey || lease?.bookKey }, message.transitionId, message.commandId) };
       }
       case 'RETRY_SOURCE_NAVIGATION': {
         if (!lease) throw stale();
-        await requireOwner(sender, tabId, workspace?.workspaceId, message.type);
-        return await sourceNavigation[message.stalled ? 'recoverStalled' : 'retry']({ tabId, ownerTabId: sender.tab?.id, collectionId: lease.collectionId,
+        if (!inlineRun) await requireOwner(sender, tabId, workspace?.workspaceId, message.type);
+        return await sourceNavigation[message.stalled ? 'recoverStalled' : 'retry']({ tabId, ownerTabId: senderTabId, collectionId: lease.collectionId,
           workspaceId: workspace?.workspaceId, bookKey: workspace?.bookKey || lease.bookKey }, message.transitionId);
       }
       case 'RETRY_DEFINITION_REQUEST': {
-        if (!lease) throw stale();
-        await sourceNavigation.recoveryIntent({ tabId, ownerTabId: sender.tab.id, collectionId: lease.collectionId,
-          workspaceId: workspace?.workspaceId, bookKey: workspace?.bookKey || lease.bookKey }, message.transitionId);
+        const { transitionId } = message;
+        if (!lease || typeof transitionId !== 'string' || !transitionId) throw stale();
+        await sourceNavigation.validate({ tabId, ownerTabId: senderTabId, collectionId: lease.collectionId,
+          workspaceId: workspace?.workspaceId, bookKey: workspace?.bookKey || lease.bookKey }, transitionId);
         // No provider's request/correlation protocol is verified yet. Never replay an unknown request.
         return { ok: true, retried: false, reason: 'protocol_unverified' };
-      }
-      case 'PREPARE_SOURCE_REPLACEMENT': {
-        if (!lease) throw stale();
-        return sourceTabRecovery.prepare({ tabId, ownerTabId: sender.tab.id, collectionId: lease.collectionId,
-          workspaceId: workspace?.workspaceId, bookKey: workspace?.bookKey || lease.bookKey }, sender, message.transitionId);
       }
       case 'GET_STATE': {
         const projection = message.summary ? await exportCommands.readSummary(storageId) : null;
         const state = projection || await readWorkspace(storageId);
-        return { ok: true, state: { ...(message.summary && !projection ? summary(storageId, state) : state), ...(workspace?.book && !state.book ? { book: workspace.book } : {}), enabled: Boolean((!workspace || lease) && await enabled(tabId)), collectionLocked: Boolean(lease && lease.ownerTabId !== sender.tab?.id), ...(lease?.ownerTabId === sender.tab?.id ? { collectionId: lease.collectionId } : {}) } };
-      }
-      case 'GET_EXPORT_INFO': {
-        return { ok: true, ...await exportCommands.info(storageId) };
-      }
-      case 'RECORD_DOWNLOAD_RESULT': {
-        if (!workspace) throw new Error('Откройте нужную книгу и нажмите значок расширения, чтобы скачать материалы.');
-        const state = saveExportResult ? await saveExportResult(storageId, message)
-          : await updateForRun(tabId, previous => recordDownloadResult(previous, message));
-        if (saveExportResult) { workspaces.delete(storageId); summaries.delete(storageId); inventories.delete(storageId); releaseStored(storageId); }
-        await catalogue.update(workspace.workspaceId, { state });
-        await notify(tabId, workspace.workspaceId);
-        return { ok: true, downloadResult: state.downloadResult, revision: state.exportRevision };
-      }
-      case 'GET_EXPORT_RECORDS': {
-        if (readExportPage) return { ok: true, ...await readExportPage(storageId, message) };
-        const state = await readWorkspace(storageId), revision = state.exportRevision || 0;
-        if (!Number.isSafeInteger(message.revision) || message.revision !== revision) throw Object.assign(new Error('Собранные материалы изменились во время подготовки архива. Повторите скачивание.'), { code: 'export_changed' });
-        if (!['snapshots', 'captures'].includes(message.kind) || !Number.isSafeInteger(message.offset) || message.offset < 0 ||
-          !Number.isSafeInteger(message.limit) || message.limit < 1 || message.limit > 32 || message.offset > state[message.kind].length) throw new Error('Недопустимая страница исходных записей.');
-        const sourceRecords = state[message.kind], records = [];
-        let bytes = 0;
-        for (const record of sourceRecords.slice(message.offset, message.offset + message.limit)) {
-          const size = new TextEncoder().encode(JSON.stringify(record)).length;
-          if (records.length && bytes + size > 12 * 1024 * 1024) break;
-          if (size > 12 * 1024 * 1024) throw new Error('Сохранённая запись слишком большая для передачи браузером. Начните новый сбор обновлённым расширением.');
-          records.push(record); bytes += size;
-        }
-        return { ok: true, records, nextOffset: message.offset + records.length, total: sourceRecords.length, revision };
+        return { ok: true, state: { ...(message.summary && !projection ? summary(storageId, state) : state), ...(workspace?.book && !state.book ? { book: workspace.book } : {}), enabled: Boolean((!workspace || lease) && await enabled(tabId)), collectionLocked: Boolean(lease && lease.ownerTabId !== senderTabId), ...(lease?.ownerTabId === senderTabId ? { collectionId: lease.collectionId } : {}) } };
       }
       case 'START_CAPTURE': {
         await source(tabId);
@@ -797,7 +707,7 @@ export function installBackground(chrome, { readWorkspace: readStored = readPers
         return { ok: true, captureId };
       }
       case 'STOP_CAPTURE': {
-        await stopCapture(tabId, expectedEpoch);
+        await stopCapture(tabId, expectedEpoch, !inlineRun?.controller.signal.aborted);
         await notify(tabId);
         return { ok: true };
       }
@@ -830,7 +740,6 @@ export function installBackground(chrome, { readWorkspace: readStored = readPers
         });
         if (!dropped && message.expectedDocumentToken) {
           await sourceNavigation.complete(tabId, response.snapshot.url);
-          if (retained.authorData || response.snapshot.route?.kind === 'book') await sourceTabRecovery.finish(tabId, lease?.collectionId, sender);
         }
         await notify(tabId);
         if (dropped) throw new Error(`Снимок не сохранён: ${reason}`);
@@ -840,7 +749,7 @@ export function installBackground(chrome, { readWorkspace: readStored = readPers
       case 'GET_NAVIGATION': {
         if (message.transitionId) {
           if (!lease) throw stale();
-          await sourceNavigation.validate({ tabId, ownerTabId: sender.tab?.id, collectionId: lease.collectionId,
+          await sourceNavigation.validate({ tabId, ownerTabId: senderTabId, collectionId: lease.collectionId,
             workspaceId: workspace?.workspaceId, bookKey: workspace?.bookKey || lease.bookKey }, message.transitionId);
         }
         const expectedUrl = message.expectedUrl;
@@ -873,7 +782,7 @@ export function installBackground(chrome, { readWorkspace: readStored = readPers
       }
       case 'PREPARE_BOOK': {
         const current = await source(tabId);
-        if (!lease || lease.ownerTabId !== sender.tab?.id || !await enabled(tabId)) throw new Error('Сначала запустите сбор учебника.');
+        if (!lease || lease.ownerTabId !== senderTabId || !await enabled(tabId)) throw new Error('Сначала запустите сбор учебника.');
         if (!sameMaterialPage(message.expectedUrl, current.url) || !/^\/cabinet\/(?:school|teacher)\/materials\/book\/\d+\/content\/?$/.test(new URL(current.url).pathname)) throw new Error('Можно раскрыть только содержание выбранного учебника.');
         const response = await sendSource(tabId, { type: 'PREPARE_BOOK', expectedUrl: navigationUrl(current.url),
           expectedDocumentToken: requireDocumentToken(message.expectedDocumentToken),
@@ -885,9 +794,9 @@ export function installBackground(chrome, { readWorkspace: readStored = readPers
         const current = await source(tabId);
         if (!await enabled(tabId)) throw new Error('Сначала включите сбор.');
         if (!sameMaterialPage(message.expectedUrl, current.url)) throw new Error('Исходная вкладка изменилась. Обход остановлен.');
-        return await sourceNavigation.navigate({ tabId, ownerTabId: sender.tab?.id, collectionId: lease.collectionId,
+        return await sourceNavigation.navigate({ tabId, ownerTabId: senderTabId, collectionId: lease.collectionId,
           workspaceId: workspace?.workspaceId, bookKey: workspace?.bookKey || sourceBookKey(current.url) },
-        { type: 'OPEN_MATERIAL_ITEM', key: message.key, expectedUrl: navigationUrl(current.url),
+        { type: 'OPEN_MATERIAL_ITEM', commandId: message.commandId, key: message.key, expectedUrl: navigationUrl(current.url),
           expectedDocumentToken: requireDocumentToken(message.expectedDocumentToken), expectedVisitToken: message.expectedVisitToken });
       }
       case 'OPEN_CONFIRMED_LESSON': {
@@ -898,9 +807,9 @@ export function installBackground(chrome, { readWorkspace: readStored = readPers
         if (typeof message.key !== 'string' || message.key.length > 1000 || message.url !== undefined) {
           throw Object.assign(new Error('Не подтверждён выбранный урок.'), { code: 'source_lesson_unconfirmed' });
         }
-        return await sourceNavigation.navigate({ tabId, ownerTabId: sender.tab?.id, collectionId: lease.collectionId,
+        return await sourceNavigation.navigate({ tabId, ownerTabId: senderTabId, collectionId: lease.collectionId,
           workspaceId: workspace?.workspaceId, bookKey: workspace?.bookKey || sourceBookKey(current.url) },
-        { type: 'OPEN_CONFIRMED_LESSON', key: message.key, expectedUrl: navigationUrl(current.url),
+        { type: 'OPEN_CONFIRMED_LESSON', commandId: message.commandId, key: message.key, expectedUrl: navigationUrl(current.url),
           expectedDocumentToken: requireDocumentToken(message.expectedDocumentToken), expectedVisitToken: message.expectedVisitToken });
       }
       case 'NAVIGATE_SOURCE': {
@@ -913,9 +822,9 @@ export function installBackground(chrome, { readWorkspace: readStored = readPers
         const book = previous.pathname.match(/\/book\/([^/]+)/)?.[1];
         if (!reloadSection && (!book || target.origin !== previous.origin || target.pathname.match(/\/book\/([^/]+)/)?.[1] !== book ||
           !/^\/cabinet\/(?:school|teacher)\/materials\/book\/[^/]+\/content\/?$/.test(target.pathname) || target.search || target.hash)) throw new Error('Разрешён только возврат к содержанию текущей книги.');
-        return await sourceNavigation.navigate({ tabId, ownerTabId: sender.tab?.id, collectionId: lease.collectionId,
+        return await sourceNavigation.navigate({ tabId, ownerTabId: senderTabId, collectionId: lease.collectionId,
           workspaceId: workspace?.workspaceId, bookKey: workspace?.bookKey || sourceBookKey(current.url) },
-        { type: 'NAVIGATE_SOURCE', expectedUrl: navigationUrl(current.url),
+        { type: 'NAVIGATE_SOURCE', commandId: message.commandId, expectedUrl: navigationUrl(current.url),
           expectedDocumentToken: requireDocumentToken(message.expectedDocumentToken), url: target.href,
           reload: reloadSection || current.url === target.href, ...(message.expectedVisitToken !== undefined ? { expectedVisitToken: message.expectedVisitToken } : {}) });
       }
@@ -929,18 +838,16 @@ export function installBackground(chrome, { readWorkspace: readStored = readPers
       }
       case 'CLEAR_CAPTURE': {
         await stopCapture(tabId, expectedEpoch);
-        await updateForRun(tabId, () => ({ ...createWorkspace(storageId), ...(workspace?.book ? { book: workspace.book } : {}) }));
+        if (inlineRun && resetStored) {
+          const state = await resetStored(storageId, { book: workspace.book });
+          assertEpoch(tabId, expectedEpoch);
+          workspaces.set(storageId, state);
+          summaries.delete(storageId);
+        } else {
+          await updateForRun(tabId, () => ({ ...createWorkspace(storageId), ...(workspace?.book ? { book: workspace.book } : {}) }));
+        }
         inventories.delete(storageId);
-        await notify(tabId);
-        return { ok: true };
-      }
-      case 'RECONNECT_SOURCE': {
-        if (lease) throw new Error('Сначала остановите сбор учебника, затем переподключите его.');
-        await source(tabId);
-        await stopCapture(tabId, expectedEpoch);
-        // Reloading is an explicit recovery action and must retain the archive.
-        try { await chrome.tabs.reload(tabId); }
-        catch { throw sourceError('source_closed'); }
+        if (inlineRun) await problemReports.clear(workspace.workspaceId).catch(() => {});
         await notify(tabId);
         return { ok: true };
       }
@@ -950,50 +857,23 @@ export function installBackground(chrome, { readWorkspace: readStored = readPers
 
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (!message || typeof message.type !== 'string' || message.type === 'STATE_CHANGED') return false;
+    if (['DIAGNOSTIC_RUN_LIST', 'DIAGNOSTIC_RUN_REPORT'].includes(message.type)) {
+      const validPage = sender.id === chrome.runtime.id && (sender.frameId == null || sender.frameId === 0) &&
+        sender.url?.split('#')[0] === chrome.runtime.getURL('src/ui/diagnostics.html');
+      if (!validPage) { respond({ ok: false }); return false; }
+      const result = message.type === 'DIAGNOSTIC_RUN_LIST' ? journal.list().then(runs => ({ ok: true, runs }))
+        : journal.get(message.runId).then(row => ({ ok: true, report: journalReport(row) }));
+      result.then(respond, () => respond({ ok: false }));
+      return true;
+    }
     const dispatch = scoped => {
       const key = isSource(sender) ? sender.tab.id : scoped.tabId || 0;
       const expectedEpoch = epochOf(key);
-      const previousIntent = collectionIntents.get(key);
-      const newPreflight = scoped.type === 'GET_NAVIGATION' && scoped.requestId && previousIntent?.ownerTabId === sender.tab?.id &&
-        previousIntent.workspaceId === scoped.workspaceId && previousIntent.requestId !== scoped.requestId;
-      let marker = previousIntent?.ownerTabId === sender.tab?.id && previousIntent.documentId === sender.documentId &&
-        previousIntent.workspaceId === scoped.workspaceId && previousIntent.requestId === scoped.requestId &&
-        previousIntent.epoch === expectedEpoch ? previousIntent : undefined;
-      if ((scoped.type === 'BEGIN_COLLECTION' || scoped.type === 'GET_NAVIGATION' && scoped.requestId) && isDashboard(sender) && exporterBinding.matches(sender.url, key, scoped.workspaceId) &&
-          (!previousIntent || newPreflight) && !begunLeases.has(key)) {
-        marker = { ownerTabId: sender.tab.id, documentId: sender.documentId, workspaceId: scoped.workspaceId, requestId: scoped.requestId, epoch: expectedEpoch };
-        collectionIntents.set(key, marker);
-      }
-      let task;
-      if (['RESET_CAPTURE', 'CANCEL_COLLECTION'].includes(scoped.type) && isDashboard(sender)) {
-        const fast = scoped.type === 'RESET_CAPTURE' ? resetCapture : cancelCollection;
-        task = fast(scoped, sender, () => {
-          pending.set(key, task);
-          const cleanup = () => { if (pending.get(key) === task) pending.delete(key); };
-          task.then(cleanup, cleanup);
-        });
-      } else task = enqueue(key, () => handle(scoped, sender, expectedEpoch, marker));
-      if (scoped.type === 'BEGIN_COLLECTION' || scoped.type === 'GET_NAVIGATION' && scoped.requestId) {
-        const clearFailedIntent = () => {
-          const intent = collectionIntents.get(key);
-          if (marker && intent === marker) collectionIntents.delete(key);
-        };
-        task.then(result => { if (!result?.ok) clearFailedIntent(); }, clearFailedIntent);
-      }
-      return task;
+      return enqueue(key, () => handle(scoped, sender, expectedEpoch));
     };
     const operation = sourceOriginsReady.then(async () => {
-      if (['COMMIT_SOURCE_REPLACEMENT', 'ABORT_SOURCE_REPLACEMENT'].includes(message.type)) {
-        if (!isDashboard(sender)) throw stale();
-        return sourceTabRecovery[message.type === 'COMMIT_SOURCE_REPLACEMENT' ? 'commit' : 'abort'](message, sender);
-      }
-      if (message.type === 'CANCEL_COLLECTION' && isDashboard(sender)) {
-        const recovery = await sourceTabRecovery.read(sender.tab.id);
-        if (recovery && recovery.phase !== 'aborted' && recovery.collectionId === message.collectionId) {
-          const result = await sourceTabRecovery.abort(message, sender);
-          if (!result.replacementSaved) return { ...result, cancelled: true };
-        }
-      }
+      if (/^OFFSCREEN_EXPORT_(?:REQUEST|PROGRESS|DIAGNOSTIC|DONE)$/.test(message.type)) return downloads.receive(message, sender);
+      if (isInlineExporterCommand(message.type)) return inlineExporter.handle(message, sender);
       return message.workspaceId && !Number.isInteger(message.tabId)
       ? catalogue.get(message.workspaceId).then(workspace => dispatch({ ...message, tabId: workspace?.sourceTabId }))
       : dispatch(message);

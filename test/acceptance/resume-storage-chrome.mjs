@@ -105,7 +105,7 @@ globalThis.resumeStorageQa = {ready:true,
   const state = {...savedResumeState(),id:entry.storageId,exportRevision:4};
   state.collection.status='running';
   await store.updateWorkspace(entry.storageId,()=>state);
-  await catalogue.update(entry.workspaceId,{state,sourceTabId:source.id,exporterTabId:exporter.id});
+  await catalogue.update(entry.workspaceId,{state,sourceTabId:source.id});
   await chrome.storage.session.set({['capture:'+source.id]:true,['capture-id:'+source.id]:'resume-acceptance-live-capture',
    ['collection:'+source.id]:{ownerTabId:exporter.id,storageId:entry.storageId,workspaceId:entry.workspaceId,collectionId:'resume-acceptance-live-collection'},
    ['collection-owner:'+exporter.id]:source.id});
@@ -132,7 +132,7 @@ globalThis.resumeStorageQa = {ready:true,
   const seeded = await evaluate(first.sessionId, 'resumeStorageQa.seed()');
   assert.equal(seeded.resume.available, true);
   assert.equal(seeded.entry.sourceTabId > 0, true);
-  assert.equal(seeded.entry.exporterTabId > 0, true);
+  assert.equal(seeded.entry.exporterTabId, undefined);
   const durableEntry = seeded.local['book-workspaces-v1'].entries[0];
   assert.equal(durableEntry.sourceTabId, undefined);
   assert.equal(durableEntry.exporterTabId, undefined);

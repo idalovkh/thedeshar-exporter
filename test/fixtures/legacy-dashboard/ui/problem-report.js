@@ -1,4 +1,4 @@
-import { appendProblemEvent, createProblemReport, legacyProblemReport, problemReportForDownload, problemReportUrl, projectProblemEvent } from '../lib/problem-report.js';
+import { appendProblemEvent, createProblemReport, legacyProblemReport, problemReportForDownload, problemReportUrl, projectProblemEvent } from '../../../../src/lib/problem-report.js';
 
 /** Keep a synchronous local copy: diagnostics must remain downloadable if storage fails. */
 export function createProblemReporter({ send, extensionVersion, browserVersion, onChange = () => {} }) {

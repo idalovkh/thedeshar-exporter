@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { getView } from "../src/ui/view.js";
+import { getView } from "./fixtures/legacy-dashboard/ui/view.js";
 
 const book = "https://progressme.ru/cabinet/school/materials/book/867169/content";
 const lesson = "https://progressme.ru/lesson-editor/book/867169/lesson/34/section/56";

@@ -1,0 +1,12 @@
+:root {
+  color-scheme: light dark;
+  font: 16px/1.5 system-ui, sans-serif;
+}
+body { margin: 0; }
+main { max-width: 52rem; margin: 3rem auto; padding: 0 1.25rem; }
+h1 { font-size: clamp(1.5rem, 4vw, 2rem); }
+label { display: block; font-weight: 600; margin-bottom: .4rem; }
+.controls { display: flex; flex-wrap: wrap; gap: .6rem; }
+button, select { font: inherit; padding: .4rem .75rem; }
+select { flex: 1 1 16rem; min-width: 0; }
+textarea { width: 100%; box-sizing: border-box; height: 46vh; padding: .75rem; margin-bottom: .75rem; font: .875rem/1.5 ui-monospace, monospace; }

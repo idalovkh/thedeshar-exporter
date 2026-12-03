@@ -52,7 +52,7 @@ export function createSourceNavigation({ chrome, canonicalUrl, bookKey, authoriz
     const previous = traces.get(intent.tabId);
     const events = previous?.id === intent.id ? previous.events : intent.navigation?.events || [];
     const context = navigationDiagnostic({ event: name, phase, cause, sourceDocumentId: intent.attemptSourceBrowserDocumentId,
-      documentId: event.documentId, currentDocumentId: intent.browserDocumentId, expectedUrl: intent.observedUrl || intent.targetUrl || intent.attemptSourceUrl,
+      documentId: event.documentId, currentDocumentId: intent.browserDocumentId, expectedUrl: intent.observedUrl || intent.targetUrl,
       observedUrl: canonicalUrl(event.url), timeStamp: event.timeStamp, attempt: intent.attempt });
     const trace = { id: intent.id, context, events: [...events, context].slice(-32) };
     traces.set(intent.tabId, trace);
@@ -86,7 +86,7 @@ export function createSourceNavigation({ chrome, canonicalUrl, bookKey, authoriz
     if (before === revision(tabId)) return;
     const current = withNavigation(await load(tabId));
     if (current?.id === intent.id && current.invalidState) throw sourceStatusError({ state: current.invalidState,
-      networkError: current.failure?.error, expectedUrl: current.observedUrl || current.sourceUrl, attempt: current.attempt, navigation: current.navigation });
+      networkError: current.failure?.error, expectedUrl: current.observedUrl || current.targetUrl, attempt: current.attempt, navigation: current.navigation });
     if (current?.id === intent.id && !current.invalidState && current.failure &&
       ['browser_retry', 'failed'].includes(current.phase) && await failedFrameMatches(tabId, current.failure)) {
       throw sourceStatusError({ state: current.phase === 'browser_retry' ? 'loading' : 'network_error',
@@ -196,13 +196,15 @@ export function createSourceNavigation({ chrome, canonicalUrl, bookKey, authoriz
   });
 
   async function navigate(binding, command) {
+    if (command.commandId !== undefined && (typeof command.commandId !== 'string' ||
+        !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(command.commandId))) throw changed();
     await ready;
     await drain(binding.tabId);
     const check = await authorize(binding), before = revision(binding.tabId);
     const previous = await load(binding.tabId);
     if (previous && sameBinding(previous, binding)) assertAttempt(previous);
     if (previous && sameBinding(previous, binding) && previous.command.type === command.type &&
-      previous.command.key === command.key && (command.type === 'OPEN_CONFIRMED_LESSON' || previous.command.url === command.url) &&
+      previous.command.commandId === command.commandId && previous.command.key === command.key && (command.type === 'OPEN_CONFIRMED_LESSON' || previous.command.url === command.url) &&
       previous.sourceDocumentToken === command.expectedDocumentToken && previous.sourceUrl === canonicalUrl(command.expectedUrl)) {
       if (now() >= previous.deadlineAt) throw failure('transition_timeout', 'Страница книги не загрузилась за три минуты. Проверьте соединение или VPN и повторите сбор.');
       if (previous.invalidState) throw sourceStatusError({ state: previous.invalidState, navigation: withNavigation(previous).navigation });
@@ -248,28 +250,47 @@ export function createSourceNavigation({ chrome, canonicalUrl, bookKey, authoriz
       deadlineAt: now() + TRANSITION_TIMEOUT_MS, attempt: 1, maxAttempts: MAX_TRANSITION_ATTEMPTS, phase: 'armed',
       progress: observeSourceProgress(null, null, now()) };
     await serial(binding.tabId, () => save(binding.tabId, intent));
-    await checkRevision(binding.tabId, before, intent);
-    const finalCheck = await authorize(intent);
-    const latestBrowser = await browserState(binding.tabId);
-    await checkRevision(binding.tabId, before, intent);
-    if (latestBrowser.frame?.documentId !== frame.documentId || canonicalUrl(latestBrowser.frame?.url) !== canonicalUrl(frame.url)) {
-      throw sourceStatusError({ state: 'unavailable', navigation: navigationDiagnostic({ cause: 'unexpected_document', phase: 'armed',
-        sourceDocumentId: frame.documentId, currentDocumentId: latestBrowser.frame?.documentId,
-        expectedUrl: canonicalUrl(command.expectedUrl), observedUrl: canonicalUrl(latestBrowser.frame?.url) }) });
+    try {
+      await checkRevision(binding.tabId, before, intent);
+      const finalCheck = await authorize(intent);
+      const latestBrowser = await browserState(binding.tabId);
+      await checkRevision(binding.tabId, before, intent);
+      if (latestBrowser.frame?.documentId !== frame.documentId || canonicalUrl(latestBrowser.frame?.url) !== canonicalUrl(frame.url)) {
+        throw sourceStatusError({ state: 'unavailable', navigation: navigationDiagnostic({ cause: 'unexpected_document', phase: 'armed',
+          sourceDocumentId: frame.documentId, currentDocumentId: latestBrowser.frame?.documentId,
+          expectedUrl: canonicalUrl(command.expectedUrl), observedUrl: canonicalUrl(latestBrowser.frame?.url) }) });
+      }
+      const latestState = classifySourceNavigation({ ...latestBrowser, expectedBookKey: binding.bookKey, canonicalUrl, bookKey, now: now() });
+      if (latestState.state !== 'same_book') throw sourceStatusError(latestState);
+      check(); finalCheck();
+    } catch (error) {
+      // No source command was sent. A preflight refusal must not become a resumable grant.
+      await clearUndispatched();
+      throw error;
     }
-    const latestState = classifySourceNavigation({ ...latestBrowser, expectedBookKey: binding.bookKey, canonicalUrl, bookKey, now: now() });
-    if (latestState.state !== 'same_book') throw sourceStatusError(latestState);
-    check(); finalCheck();
     if (freshInventory) confirmedInventories.set(binding.tabId, { ...binding, inventory: freshInventory });
-    const response = await sendSource(binding.tabId, command);
-    if (response?.ok === false) await serial(binding.tabId, () => save(binding.tabId, null));
+    let response;
+    try {
+      response = await sendSource(binding.tabId, command);
+    } catch (error) {
+      if (error.notDelivered === true) await clearUndispatched();
+      throw error;
+    }
+    if (response?.ok === false) await clearUndispatched();
     return { ...response, transition: descriptor(intent) };
+
+    async function clearUndispatched() {
+      await serial(binding.tabId, async () => {
+        if ((await load(binding.tabId))?.id === intent.id) await save(binding.tabId, null);
+      });
+    }
   }
-  async function status(binding, id) {
+  async function status(binding, id, commandId) {
     await ready;
     await drain(binding.tabId);
     let intent = await load(binding.tabId);
     if (!sameBinding(intent, { ...binding, bookKey: binding.bookKey || intent?.bookKey })) { if (id) throw failure('stale_collection', 'Этот переход относится к другому сбору.'); intent = null; }
+    if (commandId && intent?.command.commandId !== commandId) intent = null;
     if (intent && id && intent.id !== id) throw failure('stale_collection', 'Этот переход уже завершён.');
     if (intent) { try { await authorize(intent); } catch (error) { if (id) throw error; intent = null; } }
     intent = withNavigation(intent);
@@ -338,21 +359,7 @@ export function createSourceNavigation({ chrome, canonicalUrl, bookKey, authoriz
   }
   const stalled = createSourceStallRecovery({ chrome, now, canonicalUrl, bookKey, targetMatches,
     boundIntent, checkBudget, browserState, save, serial, descriptor });
-  return { navigate, status, retry, recoverStalled: stalled.reload, recoveryIntent: stalled.inspect,
-    async installReplacement(intent, tabId, documentId) {
-      await drain(tabId);
-      const existing = await load(tabId);
-      if (existing?.id === intent.id && existing.attempt === 3) {
-        const check = await authorize(existing); check();
-        if (existing.invalidState) throw sourceStatusError({ state: existing.invalidState });
-        return { ok: true, transition: descriptor(existing), reloaded: true, recovery: 'replace', previousDocumentToken: intent.sourceDocumentToken };
-      }
-      const next = { ...intent, tabId, attempt: 3, phase: 'armed', observedUrl: null, failure: null, browserDocumentId: null,
-        attemptMode: 'document', attemptSourceUrl: intent.recoveryUrl, attemptSourceBrowserDocumentId: documentId,
-        previousBrowserDocumentIds: [documentId], progress: observeSourceProgress(null, null, now()), recovery: 'replace' };
-      await save(tabId, next);
-      return { ok: true, transition: descriptor(next), reloaded: true, recovery: 'replace', previousDocumentToken: intent.sourceDocumentToken };
-    },
+  return { navigate, status, retry, recoverStalled: stalled.reload,
     async complete(tabId, value) {
       await ready;
       await serial(tabId, async () => {

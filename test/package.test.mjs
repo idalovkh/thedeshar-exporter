@@ -4,6 +4,9 @@ import { createExportPackage, replacePackageAssets, MAX_ASSETS } from "../src/li
 import { buildZipBlob } from "../src/lib/archive.js";
 import { collectAssets } from "../src/ui/assets.js";
 import { assertExportFilesReady } from "../src/lib/export-readiness.js";
+import { rememberSourceOrigin } from "../src/lib/source-origins.js";
+
+const connectOtherSchool = () => rememberSourceOrigin({ storage: { local: { async set() {} } } }, "https://school-one.example");
 
 test("book archives exclude local collection diagnostics", () => {
   const rootUrl = "https://progressme.ru/cabinet/school/materials/book/71/content";
@@ -31,7 +34,8 @@ test("book cover is linked through its source URL to one packaged binary and sur
   assert.ok(replaced.entries.some(entry => entry.name === replaced.manifest.inventory.assets[0].file));
 });
 
-test("hierarchy accepts cover only from the matching retained source book contents page", () => {
+test("hierarchy accepts cover only from the matching retained source book contents page", async () => {
+  await connectOtherSchool();
   const url = 'https://progressme.ru/cabinet/school/materials/book/71/content';
   const lesson = 'https://progressme.ru/lesson-editor/book/71/lesson/12/section/24';
   const coverUrl = 'https://cdn.example.org/right.jpg';
@@ -39,7 +43,7 @@ test("hierarchy accepts cover only from the matching retained source book conten
   for (const snapshot of [
     { url: lesson, coverUrl },
     { url, coverUrl, route: { materialId: '72' } },
-    { url: url.replace('progressme.ru', 'platform.desharschool.ru'), coverUrl },
+    { url: url.replace('progressme.ru', 'school-one.example'), coverUrl },
     { url, coverUrl: 'https://127.0.0.1/private.jpg' },
   ]) {
     const { manifest } = createExportPackage({ snapshots: [first, snapshot] });
@@ -91,14 +95,14 @@ test("capture package preserves raw author answer keys, hierarchy and binary med
     exportedAt: "2026-10-19T12:00:00.000Z",
     warnings: ["Stopped after 100 pages"],
     dropped: 2,
-    source: { platform: "progressme", origin: "https://platform.desharschool.ru" },
+    source: { platform: "progressme", origin: "https://progressme.ru" },
     snapshots: [{
-      url: "https://platform.desharschool.ru/lesson-editor/book/12/lesson/34/section/56",
+      url: "https://progressme.ru/lesson-editor/book/12/lesson/34/section/56",
       title: "Unit one",
       links: [{ href: "/lesson-editor/book/12/lesson/35/section", text: "Next lesson" }],
       blocks: [{ text: "Hello" }],
     }],
-    captures: [{ kind: "fetch", url: "https://platform.desharschool.ru/api/lesson/34", data: { blocks: [original] } }],
+    captures: [{ kind: "fetch", url: "https://progressme.ru/api/lesson/34", data: { blocks: [original] } }],
     assets: [{ id: "audio-one", url: "https://cdn.example.org/one.mp3", name: "one.mp3", mimeType: "audio/mpeg", data: new Uint8Array([0, 128, 255]) }, { url: "https://cdn.example.org/missing.pdf", status: "failed", error: "Unavailable" }],
   });
   assert.equal(manifest.format, "thedeshar-material-capture");
@@ -178,13 +182,14 @@ test("collection metadata distinguishes the book, lesson and section names witho
   assert.equal(manifest.completeness.sourceEnumerationComplete, false);
 });
 
-test("collection names cannot overwrite an existing hierarchy from another book, origin or inconsistent lesson ID", () => {
+test("collection names cannot overwrite an existing hierarchy from another book, origin or inconsistent lesson ID", async () => {
+  await connectOtherSchool();
   const rootUrl = "https://progressme.ru/cabinet/school/materials/book/867169/content";
   const url = "https://progressme.ru/lesson-editor/book/867169/lesson/13794943/section/67546487";
   const snapshots = [{ url: rootUrl, title: "Original book", blocks: [] }, { url, title: "Starting point", blocks: [] }];
   const wrongReports = [
     { rootUrl: rootUrl.replace("867169", "867170"), title: "Wrong book", items: [{ kind: "lesson", lessonId: "13794943", title: "Wrong lesson" }] },
-    { rootUrl: rootUrl.replace("progressme.ru", "platform.desharschool.ru"), title: "Wrong book", items: [{ kind: "lesson", lessonId: "13794943", title: "Wrong lesson" }] },
+    { rootUrl: rootUrl.replace("progressme.ru", "school-one.example"), title: "Wrong book", items: [{ kind: "lesson", lessonId: "13794943", title: "Wrong lesson" }] },
     { rootUrl, items: [{ kind: "lesson", lessonId: "13794943", url: url.replace("867169", "867170"), title: "Wrong lesson" }] },
     { rootUrl, items: [{ kind: "lesson", lessonId: "13794944", url, title: "Wrong lesson" }] },
     { rootUrl, items: [{ kind: "lesson", key: "867169/13794943", title: "Wrong lesson" }] },

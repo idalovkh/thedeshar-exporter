@@ -35,6 +35,11 @@ export async function createExportSpool({ jobId = globalThis.crypto.randomUUID()
   } catch (error) { unlock?.(); throw storageFailure(error); }
   return Object.freeze({
     jobId,
+    async fileHandle(name) {
+      check();
+      if (!validName(name)) throw new Error('Недопустимое имя временного файла.');
+      try { return await directory.getFileHandle(name, { create: true }); } catch (error) { throw storageFailure(error); }
+    },
     async open(name) {
       check();
       if (!validName(name)) throw new Error('Недопустимое имя временного файла.');

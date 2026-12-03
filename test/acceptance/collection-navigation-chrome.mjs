@@ -2,11 +2,10 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { access, cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 import * as simpleFixture from './collection-navigation-fixture.mjs';
 import { lessonEntryFixture } from './lesson-entry-fixture.mjs';
 import { probeNavigationAPI } from './navigation-api-probe.mjs';
@@ -15,10 +14,13 @@ import { resumeCollectionFixture } from './resume-collection-fixture.mjs';
 import { resumeLessonFixture } from './resume-lesson-fixture.mjs';
 
 const output = path.resolve(process.argv[2] || '');
-const source = path.resolve(process.argv[3] || fileURLToPath(new URL('../..', import.meta.url)));
+const source = path.resolve(process.argv[3] || '');
 const caseName = process.argv[4] || 'race';
-assert.ok(output.startsWith('/private/tmp/') && process.argv.length >= 3 && process.argv.length <= 5,
-  'Usage: node test/acceptance/collection-navigation-chrome.mjs /private/tmp/OUTPUT [SOURCE_DIRECTORY] [race|slow|network|manual|lesson-before|lesson-after|lesson-crossing|lesson-crossing-mismatch|lesson-manual|api-probe|confirmed-lessons|confirmed-lessons-fallback|resume-confirmed|resume-from-lesson]');
+assert.ok(output.startsWith('/private/tmp/') && process.argv.length >= 4 && process.argv.length <= 5,
+  'Usage: node test/acceptance/collection-navigation-chrome.mjs /private/tmp/OUTPUT LEGACY_EXTENSION_DIRECTORY [race|slow|network|manual|lesson-before|lesson-after|lesson-crossing|lesson-crossing-mismatch|lesson-manual|api-probe|confirmed-lessons|confirmed-lessons-fallback|resume-confirmed|resume-from-lesson]');
+await access(path.join(source, 'exporter.html')).catch(() => {
+  throw new Error('This legacy Chrome scenario requires an unpacked extension with exporter.html. For current builds use inline-exporter-chrome.mjs.');
+});
 assert.ok(['race', 'slow', 'network', 'manual', 'lesson-before', 'lesson-after', 'lesson-crossing', 'lesson-crossing-mismatch', 'lesson-manual', 'api-probe', 'confirmed-lessons', 'confirmed-lessons-fallback', 'resume-confirmed', 'resume-from-lesson'].includes(caseName));
 const fixture = resumeLessonFixture(caseName) || resumeCollectionFixture(caseName) || confirmedLessonsFixture(caseName) || lessonEntryFixture(caseName) || simpleFixture;
 const { fixtureBook, fixtureOrigin, fixtureSection, fixtureHTML, fixtureJSON } = fixture;

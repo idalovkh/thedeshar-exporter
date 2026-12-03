@@ -136,10 +136,12 @@ test('the real worker exposes no navigation grant after a source barrier refuses
 
 test('an existing navigation grant after a lost reply is resumed without resending its command', async () => {
   const calls = [];
-  const request = async type => {
+  let commandId;
+  const request = async (type, payload) => {
     calls.push(type);
-    if (type === 'NAVIGATE_SOURCE') throw transient('source_disconnected');
-    return { sourceStatus: { state: 'loading', transitionId: 'already-dispatched',
+    if (type === 'NAVIGATE_SOURCE') { commandId = payload.commandId; throw transient('source_disconnected'); }
+    assert.equal(payload.commandId, commandId);
+    return { sourceStatus: { state: 'loading', commandId, transitionId: 'already-dispatched',
       deadlineAt: 180000, attempt: 1, maxAttempts: 3, browserLoading: true, canRetry: false } };
   };
   const transition = createCollectionTransition({ request, now: () => 0, wait: async () => {} });
@@ -173,4 +175,38 @@ test('a successful reply with an unsupported navigation descriptor still require
     payload: { expectedUrl: homework, expectedDocumentToken: 'source-document-0001', url: rootUrl } }),
   { code: 'source_update_required' });
   assert.deepEqual(calls, ['NAVIGATE_SOURCE']);
+});
+
+test('a stale return-to-contents grant cannot acknowledge opening the next lesson after a transient refusal', async () => {
+  const calls = [];
+  let clock = 0;
+  const request = async (type, payload) => {
+    calls.push({ type, ...payload });
+    if (calls.length === 1) throw transient('source_disconnected');
+    if (type === 'GET_SOURCE_STATUS') return { sourceStatus: { state: 'same_book', transitionId: 'previous-book',
+      commandId: '00000000-0000-4000-8000-000000000001', deadlineAt: 1000, remainingMs: 1, attempt: 1, maxAttempts: 3 } };
+    return { ok: true, transition: { id: 'next-lesson', deadlineAt: 180000, attempt: 1, maxAttempts: 3 } };
+  };
+  const transition = createCollectionTransition({ request, now: () => clock, wait: async ms => { clock += ms; } });
+  await startCollectionNavigation({ transition, request, type: 'OPEN_MATERIAL_ITEM', pollMs: 10, payload: { key: 'next' } });
+  assert.equal(transition.id(), 'next-lesson');
+  assert.equal(calls[0].commandId, calls[2].commandId);
+  assert.equal(calls[1].commandId, calls[2].commandId);
+  assert.ok(transition.remaining() > 1000);
+});
+
+test('timeout retains the first observed failure and the target separately from the current book', async () => {
+  const app = source();
+  const request = async (type, payload) => {
+    if (type === 'OPEN_MATERIAL_ITEM') throw Object.assign(new Error('source refused'), { code: 'stale_collection' });
+    return app.request(type, payload);
+  };
+  const report = await collect({ ...app, request });
+  assert.equal(report.diagnostics.failure.reason, 'stale_collection');
+  assert.equal(report.diagnostics.firstFailure.reason, 'stale_collection');
+  assert.equal(report.diagnostics.failure.expectedUrl, undefined);
+  assert.equal(report.diagnostics.firstFailure.navigationAction.command, 'OPEN_MATERIAL_ITEM');
+  assert.equal(report.diagnostics.firstFailure.navigationAction.outcome, 'rejected');
+  assert.equal(report.diagnostics.firstFailure.navigationAction.itemIndex, 1);
+  assert.match(report.diagnostics.firstFailure.navigationAction.commandId, /^[a-f0-9-]{36}$/);
 });

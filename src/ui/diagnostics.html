@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Диагностика экспортёра</title>
+  <link rel="stylesheet" href="diagnostics.css">
+  <script type="module" src="diagnostics.js"></script>
+</head>
+<body>
+  <main>
+    <h1>Диагностика экспортёра</h1>
+    <label for="attempts">Попытка</label>
+    <div class="controls">
+      <select id="attempts" disabled></select>
+      <button id="refresh">Обновить</button>
+    </div>
+    <p role="status" id="notice">Читаем сохранённые отчёты…</p>
+    <section id="details" hidden>
+      <label for="report">Диагностический JSON</label>
+      <textarea id="report" readonly spellcheck="false"></textarea>
+      <div class="controls">
+        <button id="download">Скачать JSON</button>
+        <button id="copy">Скопировать</button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

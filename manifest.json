@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "exporter",
   "short_name": "exporter",
-  "version": "1.0.3",
+  "version": "1.2.7",
   "minimum_chrome_version": "119",
   "description": "Экспорт учебных материалов в ZIP для переноса между платформами.",
   "permissions": [
@@ -12,10 +12,11 @@
     "system.memory",
     "system.cpu",
     "webNavigation",
-    "scripting"
+    "scripting",
+    "downloads",
+    "offscreen"
   ],
   "host_permissions": [
-    "https://platform.desharschool.ru/*",
     "https://progressme.ru/*"
   ],
   "optional_host_permissions": [
@@ -27,6 +28,7 @@
     "48": "src/ui/icons/icon-48.png",
     "128": "src/ui/icons/icon-128.png"
   },
+  "options_page": "src/ui/diagnostics.html",
   "action": {
     "default_title": "exporter",
     "default_icon": {
@@ -43,7 +45,6 @@
   "content_scripts": [
     {
       "matches": [
-        "https://platform.desharschool.ru/*",
         "https://progressme.ru/*"
       ],
       "js": [
@@ -54,7 +55,6 @@
     },
     {
       "matches": [
-        "https://platform.desharschool.ru/*",
         "https://progressme.ru/*"
       ],
       "js": [
@@ -62,7 +62,8 @@
         "src/capture/navigation.js",
         "src/capture/section-visit.js",
         "src/capture/confirmed-lesson.js",
-        "src/capture/content.js"
+        "src/capture/content.js",
+        "src/capture/inline-exporter.js"
       ],
       "run_at": "document_start",
       "world": "ISOLATED"

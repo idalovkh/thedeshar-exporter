@@ -19,7 +19,7 @@ async function include(relative) {
     await walk(relative);
   } else entries.push({ name: relative, data: new Uint8Array(await readFile(location)) });
 }
-for (const relative of ['manifest.json', 'exporter.html', 'src']) await include(relative);
+for (const relative of ['manifest.json', 'offscreen.html', 'src']) await include(relative);
 await mkdir(path.join(root, 'dist'), { recursive: true });
 const output = path.join(root, 'dist', `exporter-${manifest.version}.zip`);
 const archive = await buildZipBlob(entries);

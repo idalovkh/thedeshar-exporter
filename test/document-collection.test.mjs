@@ -4,8 +4,8 @@ import { collectBook } from '../src/lib/collection.js';
 import { collectionDiagnosticsForDownload } from '../src/lib/collection-diagnostics.js';
 import { withCollectionTransitions } from './collection-transition-fixture.js';
 
-const bookUrl = 'https://platform.desharschool.ru/cabinet/school/materials/book/1/content';
-const sectionUrl = id => `https://platform.desharschool.ru/lesson-editor/book/1/lesson/2/section/${id}`;
+const bookUrl = 'https://progressme.ru/cabinet/school/materials/book/1/content';
+const sectionUrl = id => `https://progressme.ru/lesson-editor/book/1/lesson/2/section/${id}`;
 const sections = [11, 12].map(id => ({ key: `section-${id}`, sourceId: String(id), kind: 'section', title: id === 12 ? 'Pronunciation' : 'Grammar' }));
 
 // A reload acknowledges its command while the old, fully ready document can

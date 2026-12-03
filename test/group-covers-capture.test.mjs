@@ -8,7 +8,7 @@ import { createExportPackage } from '../src/lib/package.js';
 
 const [hook, visit, content] = await Promise.all(['hook', 'section-visit', 'content']
   .map(name => readFile(new URL(`../src/capture/${name}.js`, import.meta.url), 'utf8')));
-const bookUrl = 'https://platform.desharschool.ru/cabinet/school/materials/book/71/content';
+const bookUrl = 'https://progressme.ru/cabinet/school/materials/book/71/content';
 
 function page({ main = true } = {}) {
   const listeners = [], posts = [], events = [];
@@ -45,7 +45,7 @@ function page({ main = true } = {}) {
     receive(value) { const socket = new window.WebSocket('wss://proxy.progressme.ru/websocket'); socket.receive(value); },
     direct(value) {
       const state = posts.find(post => post.type === 'CAPTURE_STATE');
-      window.postMessage({ source: 'thedeshar-exporter-v1', direction: 'event', channel: state.channel, revision: state.revision,
+      window.postMessage({ source: 'material-exporter-v1', direction: 'event', channel: state.channel, revision: state.revision,
         event: { kind: 'websocket', url: 'wss://proxy.progressme.ru/websocket', data: value } });
     },
   };

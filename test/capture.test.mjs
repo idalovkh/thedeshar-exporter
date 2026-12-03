@@ -10,7 +10,7 @@ import { createExportPackage } from '../src/lib/package.js';
 const hookSource = await readFile(new URL('../src/capture/hook.js', import.meta.url), 'utf8');
 const visitSource = await readFile(new URL('../src/capture/section-visit.js', import.meta.url), 'utf8');
 const contentSource = await readFile(new URL('../src/capture/content.js', import.meta.url), 'utf8');
-const baseUrl = 'https://platform.desharschool.ru/lesson-editor/book/1254486/lesson/20349346/section/100346962';
+const baseUrl = 'https://progressme.ru/lesson-editor/book/1254486/lesson/20349346/section/100346962';
 const captureBytes = 8 * 1024 * 1024;
 const archiveCapture = event => JSON.parse(createExportPackage({ captures: [event] }).entries
   .find(entry => entry.name === 'originals/responses/00001.json').data);
@@ -86,7 +86,7 @@ function makePage({ readyEnabled = false, pathname, document } = {}) {
   windowRef = vm.runInContext('window', context);
   let commandRevision = 0;
   const command = async enabled => {
-    page.postMessage({ revision: commandRevision++, source: 'thedeshar-exporter-v1', direction: 'command', type: 'CAPTURE_STATE', channel: 'test-channel', enabled });
+    page.postMessage({ revision: commandRevision++, source: 'material-exporter-v1', direction: 'command', type: 'CAPTURE_STATE', channel: 'test-channel', enabled });
     await tick();
   };
   const exports = () => posts.filter(message => message.direction === 'event').map(message => message.event);
@@ -171,7 +171,7 @@ async function snapshotWith(document, options = {}) {
   return { ...env, response: (await env.runtimeRequest({ type: 'PAGE_SNAPSHOT' })) };
 }
 
-function responseFor(data, { url = 'https://platform.desharschool.ru/api/lessons/20349346?token=secret&section=1', type = 'application/json' } = {}) {
+function responseFor(data, { url = 'https://progressme.ru/api/lessons/20349346?token=secret&section=1', type = 'application/json' } = {}) {
   const bytes = new TextEncoder().encode(JSON.stringify(data));
   let read = false;
   return {
@@ -277,7 +277,7 @@ test('ISOLATED bridge independently projects page-supplied RPC definitions and r
   vm.runInContext(contentSource, env.context);
   await tick();
   const channel = env.posts.find(message => message.type === 'CAPTURE_STATE').channel;
-  const post = async data => { env.page.postMessage({ source: 'thedeshar-exporter-v1', direction: 'event', revision: 0, channel,
+  const post = async data => { env.page.postMessage({ source: 'material-exporter-v1', direction: 'event', revision: 0, channel,
     event: { kind: 'websocket', url: 'wss://proxy.progressme.ru/websocket', data } }); await tick(); };
   const response = { Class: 'GetExerciseWsController', Method: 'LoadExercises', IsSuccess: true, Value: {
     Items: [{ Id: 1, Type: 28, Text: '<p>Read this.</p>', Answers: ['private-attempt'], CurrentPupilId: 5,
@@ -376,7 +376,7 @@ test('fetch observes a response clone without replaying or consuming the applica
   assert.equal(env.requests.length, 1);
   assert.equal(env.requests[0][1], request);
   assert.equal(env.exports().length, 1);
-  assert.equal(env.exports()[0].url, 'https://platform.desharschool.ru/api/lessons/20349346?section=1');
+  assert.equal(env.exports()[0].url, 'https://progressme.ru/api/lessons/20349346?section=1');
   assert.ok(!JSON.stringify(env.exports()).includes('request-secret'));
   assert.ok(!JSON.stringify(env.exports()).includes('request-body-secret'));
 });
@@ -388,14 +388,14 @@ test('XHR observer leaves request arguments intact and excludes private paths', 
   const xhr = new env.page.XMLHttpRequest();
   xhr.open('POST', '/api/lessons/1');
   xhr.send('request-body-secret');
-  xhr.complete('https://platform.desharschool.ru/api/lessons/1', JSON.stringify({ lesson: { id: 1 } }));
+  xhr.complete('https://progressme.ru/api/lessons/1', JSON.stringify({ lesson: { id: 1 } }));
   assert.equal(xhr.sendArgs[0], 'request-body-secret');
   assert.equal(env.exports().length, 1);
   assert.ok(!JSON.stringify(env.exports()).includes('request-body-secret'));
   const privateXhr = new env.page.XMLHttpRequest();
   privateXhr.open('GET', '/api/students/1');
   privateXhr.send();
-  privateXhr.complete('https://platform.desharschool.ru/api/students/1', JSON.stringify({ lessons: [] }));
+  privateXhr.complete('https://progressme.ru/api/students/1', JSON.stringify({ lessons: [] }));
   assert.equal(env.exports().length, 1);
 });
 
@@ -405,7 +405,7 @@ test('content restores tab capture, revalidates bridged events and stops on SPA 
   await tick();
   const command = env.posts.find(message => message.direction === 'command');
   assert.equal(command.enabled, true);
-  const post = async (data, url = 'wss://proxy.progressme.ru/websocket?token=secret') => { env.page.postMessage({ source: 'thedeshar-exporter-v1', direction: 'event', revision: command.revision, channel: command.channel, event: { kind: 'websocket', url, data } }); await tick(); };
+  const post = async (data, url = 'wss://proxy.progressme.ru/websocket?token=secret') => { env.page.postMessage({ source: 'material-exporter-v1', direction: 'event', revision: command.revision, channel: command.channel, event: { kind: 'websocket', url, data } }); await tick(); };
   await post({ lesson: { id: 1, answer_key: { correct: 2 } }, accessToken: 'secret' });
   await tick();
   const captures = () => env.runtimeMessages.filter(message => message.type === 'CAPTURE_EVENT');
@@ -415,7 +415,7 @@ test('content restores tab capture, revalidates bridged events and stops on SPA 
   assert.equal(captures()[0].event.data.lesson.answer_key.correct, 2);
   assert.ok(!captures()[0].event.url.includes('token'));
   await post({ students: [{ lessons: [] }] });
-  await post({ lesson: { id: 1 } }, 'https://platform.desharschool.ru/api/users');
+  await post({ lesson: { id: 1 } }, 'https://progressme.ru/api/users');
   assert.equal(captures().length, 1);
   await post({ lesson: { id: 1 } }, 'https://other-school.example/lessons');
   assert.equal(captures().length, 2, 'authored content no longer requires a provider domain');
@@ -461,7 +461,7 @@ test('book snapshot keeps navigation metadata and excludes chat, school logo and
     element('img', { attributes: { src: '/assets/chat-button.4d3e389a.svg' } }),
   );
   const env = makePage({ document, pathname: '/cabinet/school/materials/book/867169/content' });
-  env.page.__thedesharNavigation = { inspect: () => ({ title: 'Starter Pack', items: [{ title: 'Lesson 1', kind: 'lesson' }] }) };
+  env.page.__materialExporterNavigation = { inspect: () => ({ title: 'Starter Pack', items: [{ title: 'Lesson 1', kind: 'lesson' }] }) };
   vm.runInContext(contentSource, env.context);
   await tick();
   const { snapshot, ok } = (await env.runtimeRequest({ type: 'PAGE_SNAPSHOT' }));
@@ -474,7 +474,7 @@ test('book snapshot keeps navigation metadata and excludes chat, school logo and
 
 async function bookSnapshot(...nodes) {
   const env = makePage({ document: documentWith(...nodes), pathname: '/cabinet/school/materials/book/867169/content' });
-  env.page.__thedesharNavigation = { inspect: () => ({ title: 'Starter Pack', materialId: '867169', items: [] }) };
+  env.page.__materialExporterNavigation = { inspect: () => ({ title: 'Starter Pack', materialId: '867169', items: [] }) };
   vm.runInContext(contentSource, env.context);
   await tick();
   return (await env.runtimeRequest({ type: 'PAGE_SNAPSHOT' })).snapshot;
@@ -501,7 +501,7 @@ test('book cover supports a single CSS background in the title header and relati
       element('div', { computedStyle: { backgroundImage } }),
       element('div', { children: [element('h1', { text: 'Starter Pack' })] }),
     ] }));
-    assert.equal(snapshot.coverUrl, 'https://platform.desharschool.ru/files/cover.webp');
+    assert.equal(snapshot.coverUrl, 'https://progressme.ru/files/cover.webp');
     assert.equal(snapshot.assets[0].url, snapshot.coverUrl);
   }
 });
@@ -623,7 +623,7 @@ test('snapshot excludes an image whose ancestor has no rendered box while retain
   ] }));
   const { response } = await snapshotWith(document);
   assert.equal(response.ok, true);
-  assert.deepEqual(Array.from(response.snapshot.assets, asset => asset.url), ['https://platform.desharschool.ru/lesson-audio.mp3']);
+  assert.deepEqual(Array.from(response.snapshot.assets, asset => asset.url), ['https://progressme.ru/lesson-audio.mp3']);
 });
 
 test('lesson media stays within exercises and excludes visible constructor or AI helper media', async () => {
@@ -692,7 +692,7 @@ test('authored scoring traverses capture and is cleaned when packaging without l
   vm.runInContext(contentSource, isolated.context);
   await tick();
   const channel = isolated.posts.find(message => message.type === 'CAPTURE_STATE').channel;
-  isolated.page.postMessage({ source: 'thedeshar-exporter-v1', direction: 'event', revision: 0, channel,
+  isolated.page.postMessage({ source: 'material-exporter-v1', direction: 'event', revision: 0, channel,
     event: { kind: 'websocket', url: 'wss://proxy.progressme.ru/websocket', data: response } }); await tick();
   const independent = isolated.runtimeMessages.find(message => message.type === 'CAPTURE_EVENT')?.event;
   assert.ok(independent);
@@ -734,7 +734,7 @@ test('passive book group counts pass every capture boundary without private meta
   const pathname = '/cabinet/school/materials/book/1254486/content';
   const env = makePage({ readyEnabled: true, pathname });
   const inventories = [];
-  env.page.__thedesharNavigation = { setBookInventory: value => inventories.push(value) };
+  env.page.__materialExporterNavigation = { setBookInventory: value => inventories.push(value) };
   vm.runInContext(hookSource, env.context);
   vm.runInContext(contentSource, env.context);
   await tick();
@@ -766,13 +766,13 @@ test('passive book group counts pass every capture boundary without private meta
 test('the isolated bridge independently validates book counts and binds inventory to the current book', async () => {
   const env = makePage({ readyEnabled: true, pathname: '/cabinet/teacher/materials/book/1254486/content' });
   const inventories = [];
-  env.page.__thedesharNavigation = { setBookInventory: value => inventories.push(value) };
+  env.page.__materialExporterNavigation = { setBookInventory: value => inventories.push(value) };
   vm.runInContext(contentSource, env.context);
   await tick();
   const channel = env.posts.find(message => message.type === 'CAPTURE_STATE').channel;
   const response = { Class: 'CourseWsController', Method: 'GetBookCourses', IsSuccess: true,
     Value: [{ Id: 12, Name: 'Group', CountLesson: 1, Profile: { Name: 'private-person' } }], pageUrl: 'https://evil.example/book/99' };
-  const post = async data => { env.page.postMessage({ source: 'thedeshar-exporter-v1', direction: 'event', revision: 0, channel,
+  const post = async data => { env.page.postMessage({ source: 'material-exporter-v1', direction: 'event', revision: 0, channel,
     event: { kind: 'websocket', url: 'wss://proxy.progressme.ru/websocket', data } }); await tick(); };
   await post({ batch: [response] });
   assert.equal(inventories.length, 1);
@@ -795,7 +795,7 @@ test('the isolated bridge independently validates book counts and binds inventor
 test('prepare command waits for capture-ready before delegating URL validation', async () => {
   const env = makePage({ pathname: '/cabinet/school/materials/book/1254486/content' });
   let request;
-  env.page.__thedesharNavigation = { prepare: value => {
+  env.page.__materialExporterNavigation = { prepare: value => {
     request = value;
     return { ok: true, opened: 2, navigation: { ready: false } };
   } };
@@ -816,7 +816,7 @@ test('navigation replies identify one document across SPA routes without persist
     classes: 'lesson-viewer-layout_main', children: [element('p', { text: 'A lesson paragraph' })],
   })) });
   const navigation = { url: baseUrl, kind: 'lesson', ready: true, items: [] };
-  env.page.__thedesharNavigation = {
+  env.page.__materialExporterNavigation = {
     inspect: () => navigation,
     prepare: () => ({ ok: true, opened: 0, navigation }),
   };
@@ -838,7 +838,7 @@ test('navigation replies identify one document across SPA routes without persist
   assert.ok(!JSON.stringify(env.posts).includes(first.documentToken), 'the document identity must stay inside the extension transport');
 
   const replacement = makePage();
-  replacement.page.__thedesharNavigation = { inspect: () => ({ url: baseUrl, kind: 'lesson', ready: true }) };
+  replacement.page.__materialExporterNavigation = { inspect: () => ({ url: baseUrl, kind: 'lesson', ready: true }) };
   vm.runInContext(contentSource, replacement.context);
   assert.equal((await replacement.runtimeRequest({ type: 'MATERIAL_NAVIGATION' })).code, 'source_loading');
   await tick();
@@ -849,7 +849,7 @@ test('navigation replies identify one document across SPA routes without persist
 test('stale document commands fail before navigation reads, preparation, snapshots or clicks', async () => {
   const env = makePage({ readyEnabled: true });
   const actions = [];
-  env.page.__thedesharNavigation = {
+  env.page.__materialExporterNavigation = {
     inspect: () => { actions.push('inspect'); return { url: baseUrl, kind: 'lesson', ready: true }; },
     prepare: () => { actions.push('prepare'); return { ok: true }; },
     open: () => { actions.push('open'); return { ok: true }; },
@@ -875,7 +875,7 @@ test('automatic reload and book navigation run only in the guarded document', as
   const actions = [];
   env.page.location.reload = () => actions.push('reload');
   env.page.location.assign = url => actions.push(url);
-  env.page.__thedesharNavigation = { inspect: () => ({ url: baseUrl }) };
+  env.page.__materialExporterNavigation = { inspect: () => ({ url: baseUrl }) };
   vm.runInContext(contentSource, env.context);
   assert.equal((await env.runtimeRequest({ type: 'MATERIAL_NAVIGATION' })).code, 'source_loading');
   assert.deepEqual(actions, []);
@@ -910,7 +910,7 @@ test('automatic navigation rejects changed routes and destinations outside the c
   const actions = [];
   env.page.location.reload = () => actions.push('reload');
   env.page.location.assign = url => actions.push(url);
-  env.page.__thedesharNavigation = { inspect: () => ({ url: baseUrl }) };
+  env.page.__materialExporterNavigation = { inspect: () => ({ url: baseUrl }) };
   vm.runInContext(contentSource, env.context);
   await tick();
   const documentToken = (await env.runtimeRequest({ type: 'MATERIAL_NAVIGATION' })).navigation.documentToken;
@@ -920,7 +920,7 @@ test('automatic navigation rejects changed routes and destinations outside the c
     { expectedUrl: baseUrl.replace('100346962', '100346963') },
     { expectedUrl: baseUrl.replace('https://', 'https://name:password@') },
     { url: bookUrl.replace('1254486', '1254487') },
-    { url: bookUrl.replace('platform.desharschool.ru', 'progressme.ru') },
+    { url: bookUrl.replace('progressme.ru', 'school-one.example') },
     { url: bookUrl.replace('https:', 'http:') },
     { url: bookUrl.replace('https://', 'https://name:password@') },
     { url: `${bookUrl}?view=preview` }, { url: `${bookUrl}#contents` },
@@ -946,7 +946,7 @@ test('automatic navigation rejects changed routes and destinations outside the c
 test('section opening requires active capture and forwards only the guarded key and URL', async () => {
   const env = makePage({ readyEnabled: true });
   const requests = [];
-  env.page.__thedesharNavigation = { open: request => {
+  env.page.__materialExporterNavigation = { open: request => {
     requests.push(request);
     return { ok: true };
   } };
@@ -967,7 +967,7 @@ test('section opening requires active capture and forwards only the guarded key 
 
 test('book preparation failures remain readable and do not expose source exception text', async () => {
   const env = makePage({ pathname: '/cabinet/school/materials/book/1254486/content', readyEnabled: true });
-  env.page.__thedesharNavigation = { prepare: () => { throw new Error('private-source-runtime'); } };
+  env.page.__materialExporterNavigation = { prepare: () => { throw new Error('private-source-runtime'); } };
   vm.runInContext(contentSource, env.context);
   await tick();
   const response = (await env.runtimeRequest({ type: 'PREPARE_BOOK', expectedUrl: env.page.location.href }));
@@ -1038,7 +1038,7 @@ test('HTML URL entities retain source data until signed query secrets are remove
   vm.runInContext(contentSource, isolated.context);
   await tick();
   const channel = isolated.posts.find(message => message.type === 'CAPTURE_STATE').channel;
-  isolated.page.postMessage({ source: 'thedeshar-exporter-v1', direction: 'event', revision: 0, channel,
+  isolated.page.postMessage({ source: 'material-exporter-v1', direction: 'event', revision: 0, channel,
     event: { kind: 'websocket', url: 'wss://proxy.progressme.ru/websocket', data: response } }); await tick();
   assert.equal(capturesOf(isolated)[0].event.data.Value.Items[0].Text.Text, html);
   assert.equal(archiveCapture(capturesOf(isolated)[0].event).data.Value.Items[0].Text.Text, expected);
@@ -1164,7 +1164,7 @@ test('complex or oversized responses stop at each boundary with a diagnostic and
     vm.runInContext(contentSource, isolated.context);
     await tick();
     const channel = isolated.posts.find(message => message.type === 'CAPTURE_STATE').channel;
-    isolated.page.postMessage({ source: 'thedeshar-exporter-v1', direction: 'event', revision: 0, channel,
+    isolated.page.postMessage({ source: 'material-exporter-v1', direction: 'event', revision: 0, channel,
       event: { kind: 'websocket', url: 'wss://proxy.progressme.ru/websocket', data: response } }); await tick();
     assert.equal(capturesOf(isolated).length, 0);
     assert.deepEqual(issuesOf(isolated), [code]);
@@ -1180,10 +1180,10 @@ test('capture diagnostics accept only known codes from the active isolated chann
     { channel, code: 'arbitrary-page-text' },
     { channel: 'wrong-channel', code: 'response_too_large' },
     { channel, code: 'response_too_complex' },
-  ]) env.page.postMessage({ source: 'thedeshar-exporter-v1', direction: 'issue', revision: 0, ...message }); await tick();
+  ]) env.page.postMessage({ source: 'material-exporter-v1', direction: 'issue', revision: 0, ...message }); await tick();
   assert.deepEqual(issuesOf(env), ['response_too_complex']);
   env.runtimeRequest({ type: 'CAPTURE_STOP' });
-  env.page.postMessage({ source: 'thedeshar-exporter-v1', direction: 'issue', revision: 0, channel, code: 'response_too_large' }); await tick();
+  env.page.postMessage({ source: 'material-exporter-v1', direction: 'issue', revision: 0, channel, code: 'response_too_large' }); await tick();
   assert.deepEqual(issuesOf(env), ['response_too_complex']);
 });
 
@@ -1203,7 +1203,7 @@ test('asynchronous blob and fetch reads cannot replay responses across a disable
     } else {
       let reads = 0;
       env.page.nextResponse = {
-        url: 'https://platform.desharschool.ru/api/lessons/1', headers: { get: () => 'application/json' },
+        url: 'https://progressme.ru/api/lessons/1', headers: { get: () => 'application/json' },
         clone: () => ({ body: { getReader: () => ({
           read() { return ++reads === 1 ? new Promise(resolve => { finishRead = () => resolve({ value: new TextEncoder().encode(text), done: false }); }) : Promise.resolve({ done: true }); },
           cancel: async () => {},
@@ -1250,7 +1250,7 @@ test('a streamed response can finish across an observed first-section landing on
     let finishRead;
     let reads = 0;
     env.page.nextResponse = {
-      url: 'https://platform.desharschool.ru/api/lessons/20349346',
+      url: 'https://progressme.ru/api/lessons/20349346',
       headers: { get: key => key === 'content-type' ? 'application/json' : '0' },
       clone: () => ({ body: { getReader: () => ({
         async read() {
@@ -1290,7 +1290,7 @@ test('a non-material HTTP response arriving after navigation is ignored before c
     await tick();
 
     const payload = { status: 'ok' };
-    const url = 'https://platform.desharschool.ru/api/settings';
+    const url = 'https://progressme.ru/api/settings';
     if (transport === 'fetch') void env.page.fetch(url);
     else {
       const xhr = new env.page.XMLHttpRequest();
@@ -1340,7 +1340,7 @@ test('a pending fetch overflow reports only for its own active capture and route
     let finishRead;
     let cancelled = 0;
     env.page.nextResponse = {
-      url: 'https://platform.desharschool.ru/api/lessons/1',
+      url: 'https://progressme.ru/api/lessons/1',
       headers: { get: key => key === 'content-type' ? 'application/json' : '0' },
       clone: () => ({ body: { getReader: () => ({
         read: () => new Promise(resolve => { finishRead = resolve; }),
@@ -1379,12 +1379,12 @@ test('late fetch headers and XHR errors from a prior capture cannot poison a res
       const xhr = new env.page.XMLHttpRequest();
       xhr.open('GET', '/api/lessons/1');
       xhr.send();
-      finishResponse = () => xhr.complete('https://platform.desharschool.ru/api/lessons/1', JSON.stringify(textResponse('A'.repeat(captureBytes))));
+      finishResponse = () => xhr.complete('https://progressme.ru/api/lessons/1', JSON.stringify(textResponse('A'.repeat(captureBytes))));
     }
     env.runtimeRequest({ type: 'CAPTURE_STOP' });
     env.runtimeRequest({ type: 'CAPTURE_START' }); await tick();
     if (transport === 'fetch') {
-      const response = { url: 'https://platform.desharschool.ru/api/lessons/1',
+      const response = { url: 'https://progressme.ru/api/lessons/1',
         headers: { get: key => key === 'content-type' ? 'application/json' : String(captureBytes + 1) } };
       finishResponse(response);
       assert.equal(await applicationResponse, response, 'the application still gets its original response');
@@ -1444,10 +1444,10 @@ test('bootstrap flush uses the confirmed revision and the isolated bridge reject
   env.restore(false);
   await tick();
   for (const revision of [undefined, 0, 2]) {
-    env.page.postMessage({ source: 'thedeshar-exporter-v1', direction: 'event', channel: state.channel,
+    env.page.postMessage({ source: 'material-exporter-v1', direction: 'event', channel: state.channel,
       ...(revision !== undefined ? { revision } : {}),
       event: { kind: 'websocket', url: 'wss://proxy.progressme.ru/websocket', data: textResponse('Wrong generation') } }); await tick();
-    env.page.postMessage({ source: 'thedeshar-exporter-v1', direction: 'issue', channel: state.channel,
+    env.page.postMessage({ source: 'material-exporter-v1', direction: 'issue', channel: state.channel,
       ...(revision !== undefined ? { revision } : {}), code: 'response_too_large' }); await tick();
   }
   assert.equal(capturesOf(env).length, 1);
@@ -1499,7 +1499,7 @@ test('twenty authored timed-test questions and scoring survive every capture bou
   vm.runInContext(contentSource, isolated.context);
   await tick();
   const state = isolated.posts.find(message => message.type === 'CAPTURE_STATE');
-  isolated.page.postMessage({ source: 'thedeshar-exporter-v1', direction: 'event',
+  isolated.page.postMessage({ source: 'material-exporter-v1', direction: 'event',
     channel: state.channel, revision: state.revision,
     event: { kind: 'websocket', url: 'wss://proxy.progressme.ru/websocket', data: response } }); await tick();
   const independentlyBridged = capturesOf(isolated)[0]?.event;
@@ -1513,7 +1513,7 @@ test('navigation replies report in-flight observed requests only for the active 
   const env = makePage({ readyEnabled: true });
   const fetches = [];
   env.page.fetch = () => new Promise(resolve => fetches.push(resolve));
-  env.page.__thedesharNavigation = { inspect: () => ({ url: baseUrl, kind: 'lesson', ready: true }) };
+  env.page.__materialExporterNavigation = { inspect: () => ({ url: baseUrl, kind: 'lesson', ready: true }) };
   vm.runInContext(hookSource, env.context);
   vm.runInContext(contentSource, env.context);
   await tick();
@@ -1528,10 +1528,10 @@ test('navigation replies report in-flight observed requests only for the active 
   assert.equal((await network()).pending, 2);
   const state = env.posts.filter(message => message.type === 'CAPTURE_STATE').at(-1);
   for (const forged of [{ channel: 'other-channel', revision: state.revision }, { channel: state.channel, revision: state.revision + 1 }, { channel: state.channel, revision: state.revision, pending: -1 }]) {
-    env.page.postMessage({ source: 'thedeshar-exporter-v1', direction: 'activity', pending: 0, ...forged }); await tick();
+    env.page.postMessage({ source: 'material-exporter-v1', direction: 'activity', pending: 0, ...forged }); await tick();
   }
   assert.equal((await network()).pending, 2);
-  xhr.complete('https://platform.desharschool.ru/api/lessons/2', JSON.stringify({ lesson: { id: 2 } }));
+  xhr.complete('https://progressme.ru/api/lessons/2', JSON.stringify({ lesson: { id: 2 } }));
   assert.equal((await network()).pending, 1);
   fetches[0](responseFor({ lesson: { id: 1 } }));
   await pendingFetch;
@@ -1565,4 +1565,25 @@ test('source events carry their capture ID and a delayed old stop cannot stop a 
   env.runtimeRequest({ type: 'CAPTURE_STOP', captureId: newId });
   socket.receive(JSON.stringify(textResponse('Stopped'))); await tick();
   assert.equal(capturesOf(env).length, 2);
+});
+
+test('capture pipeline distinguishes delivery rejection, HTTP rejection and unreadable material data', async () => {
+  const env = makePage({ readyEnabled: true });
+  env.page.__materialExporterNavigation = { inspect: () => ({ url: baseUrl, kind: 'lesson', ready: true }) };
+  const send = env.page.chrome.runtime.sendMessage;
+  env.page.chrome.runtime.sendMessage = m => m.type === 'CAPTURE_EVENT' ? Promise.reject(new Error('private token')) : send(m);
+  let responses = [new Response(JSON.stringify({ lesson: { id: 1 } })), new Response('private login', { status: 403 })];
+  env.page.fetch = () => Promise.resolve(responses.shift());
+  vm.runInContext(hookSource, env.context);
+  vm.runInContext(contentSource, env.context);
+  await tick();
+  await env.page.fetch('/api/lessons/1?token=private');
+  await env.page.fetch('/api/lessons/2?token=private');
+  for (let i = 0; i < 5; i++) await tick();
+  const pipeline = (await env.runtimeRequest({ type: 'MATERIAL_NAVIGATION' })).navigation.capturePipeline;
+  assert.deepEqual({ ...pipeline.lesson }, { requested: 2, received: 2, httpFailed: 1, recognized: 1,
+    unrecognized: 1, lastFailedHttpStatus: 403, sent: 1, deliveryFailed: 1 });
+  assert.doesNotMatch(JSON.stringify(pipeline), /private|token/);
+  env.runtimeRequest({ type: 'CAPTURE_STOP' });
+  assert.equal((await env.runtimeRequest({ type: 'MATERIAL_NAVIGATION' })).navigation.capturePipeline, undefined);
 });

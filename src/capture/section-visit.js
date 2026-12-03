@@ -1,7 +1,7 @@
 /* A persisted response confirms only the opening that observed it. */
 (() => {
   'use strict';
-  globalThis.__thedesharCreateSectionVisit = ({ getUrl, getCaptureId }) => {
+  globalThis.__materialExporterCreateSectionVisit = ({ getUrl, getCaptureId }) => {
     let visit;
     const target = typeof window === 'object' ? window : null;
     const barrierChannel = crypto.randomUUID();
@@ -17,7 +17,7 @@
     const unavailable = () => Object.assign(new Error('Ожидаем завершения обработки перехода страницы книги.'), { code: 'source_loading' });
     target?.addEventListener('message', event => {
       const value = event.data;
-      if (event.source !== target || value?.source !== 'thedeshar-section-visit-barrier-v1' || value.channel !== barrierChannel) return;
+      if (event.source !== target || value?.source !== 'material-exporter-section-visit-v1' || value.channel !== barrierChannel) return;
       const pending = barriers.get(value.id);
       if (pending && event.origin === pending.origin) pending.finish();
     });
@@ -41,7 +41,7 @@
         };
         const timer = setTimeout(() => finish(unavailable()), 10_000);
         barriers.set(id, { origin, finish });
-        try { target.postMessage({ source: 'thedeshar-section-visit-barrier-v1', channel: barrierChannel, id }, origin); }
+        try { target.postMessage({ source: 'material-exporter-section-visit-v1', channel: barrierChannel, id }, origin); }
         catch { finish(unavailable()); }
       });
     }

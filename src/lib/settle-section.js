@@ -38,7 +38,8 @@ export async function settleSection({ matches, context, verifySections, settled,
         if (!current || current.kind !== expected.kind || current.lessonId !== expected.lessonId ||
           (bootstrap ? !matches(current) : current.url !== expected.url) ||
           key && activeSection(current) && activeSection(current).key !== key) throw changed(current);
-        if (current.kind === 'book' && JSON.stringify(current.items) !== JSON.stringify(expected.items)) {
+        // Partially expanded groups may still be adding their lesson cards.
+        if (current.kind === 'book' && current.ready && expected.ready && JSON.stringify(current.items) !== JSON.stringify(expected.items)) {
           throw pageError('Список уроков изменился. Повторите сбор из содержания книги.', context, current.url, 'source_changed');
         }
         if (current.blocked) throw blockedPageError(current, context);
@@ -52,7 +53,16 @@ export async function settleSection({ matches, context, verifySections, settled,
         }
       }
       const idleMs = Math.floor(transition.idleMs());
-      const result = await transition.recover(error.code);
+      let result;
+      try {
+        result = await transition.recover(error.code);
+      } catch (recoveryError) {
+        // A deadline during recovery adds no new evidence about the missing replacement document.
+        if (recoveryError.code === 'transition_timeout' && error.code === 'document_load_timeout') {
+          throw Object.assign(error, { logged: false, stopCause: 'recovery_deadline' });
+        }
+        throw recoveryError;
+      }
       if (!result) {
         if (!transition.remaining() || transition.attempt() >= MAX_TRANSITION_ATTEMPTS) throw error;
         await transition.pause(pollMs);

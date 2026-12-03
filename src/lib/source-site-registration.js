@@ -1,6 +1,7 @@
 import { forgetSourceOrigin, isBuiltinSourceOrigin, rememberSourceOrigin, sourceOrigin } from './source-origins.js';
 
-const ISOLATED_FILES = ['src/capture/source-binding.js', 'src/capture/navigation.js', 'src/capture/section-visit.js', 'src/capture/confirmed-lesson.js', 'src/capture/content.js'];
+const ISOLATED_FILES = ['src/capture/source-binding.js', 'src/capture/navigation.js', 'src/capture/section-visit.js',
+  'src/capture/confirmed-lesson.js', 'src/capture/content.js', 'src/capture/inline-exporter.js'];
 const materialRoute = value => {
   try {
     const url = new URL(value);
@@ -11,7 +12,7 @@ const materialRoute = value => {
 const unsupported = () => Object.assign(new Error('На этом сайте не удалось распознать поддерживаемую учебную платформу. Откройте содержание книги и попробуйте снова.'), { code: 'source_unsupported' });
 
 function probeSourceApplication() {
-  const navigation = globalThis.__thedesharNavigation?.inspect();
+  const navigation = globalThis.__materialExporterNavigation?.inspect();
   const book = document.querySelector('.unit_li button.open_lesson-desc, .unit_li button.open_lesson-mobile, .section_accordion_list');
   const lesson = document.querySelector('.lesson-viewer-layout_main') && document.querySelector('.sections-list');
   return { compatible: Boolean(navigation && ['book', 'lesson'].includes(navigation.kind) &&

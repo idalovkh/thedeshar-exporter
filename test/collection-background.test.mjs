@@ -55,7 +55,7 @@ test('book navigation requires an enabled dashboard and stays inside the current
   await app.send({ type: 'BEGIN_COLLECTION' });
   assert.equal((await app.send({ type: 'START_CAPTURE' })).ok, true);
   assert.equal((await app.send({ type: 'NAVIGATE_SOURCE', url: book, expectedUrl: book }, app.source())).ok, false);
-  for (const target of [book.replace('867169', '999'), book.replace('progressme.ru', 'platform.desharschool.ru'), book.replace('https:', 'http:'), 'https://progressme.ru/cabinet/school/students', `${book}?token=secret`]) {
+  for (const target of [book.replace('867169', '999'), book.replace('progressme.ru', 'school-one.example'), book.replace('https:', 'http:'), 'https://progressme.ru/cabinet/school/students', `${book}?token=secret`]) {
     assert.equal((await app.send({ type: 'NAVIGATE_SOURCE', url: target, expectedUrl: book })).ok, false, target);
   }
   assert.equal((await app.send({ type: 'NAVIGATE_SOURCE', url: book, expectedUrl: book })).ok, true);
@@ -140,7 +140,7 @@ test('a stale document sender cannot associate responses with another origin or 
   await app.send({ type: 'START_CAPTURE' });
   const event = { kind: 'fetch', url: 'https://progressme.ru/api/lessons/13794943', pageUrl: section,
     data: { lesson: { id: 13794943 } } };
-  for (const page of [section.replace('progressme.ru', 'platform.desharschool.ru'),
+  for (const page of [section.replace('progressme.ru', 'school-one.example'),
     'https://evil.example/lesson-editor/book/867169/lesson/1/section/1', 'https://progressme.ru/login',
     'https://progressme.ru/cabinet/school/students']) {
     app.setUrl(page);
@@ -199,11 +199,11 @@ test('view and tracking parameters do not break canonical navigation guards or a
   await app.send({ type: 'START_CAPTURE' }, owner);
   assert.equal((await app.send({ type: 'PREPARE_BOOK', expectedUrl: book }, owner)).ok, true);
   assert.equal(app.actions.at(-1).expectedUrl, book);
-  assert.equal((await app.send({ type: 'GET_SOURCE' }, owner)).source.url, `${book}?view=preview&utm_source=teacher#contents`);
+  assert.equal((await app.send({ type: 'GET_NAVIGATION' }, owner)).navigation.url, `${book}?view=preview&utm_source=teacher#contents`);
   assert.equal((await app.send({ type: 'NAVIGATE_SOURCE', url: book, expectedUrl: book }, owner)).ok, true);
   assert.equal(app.actions.at(-1).type, 'navigate', 'The tour normalizes its root to the canonical path before saving');
   assert.equal(app.actions.at(-1).url, book);
-  assert.equal((await app.send({ type: 'GET_SOURCE' }, owner)).source.url, book);
+  assert.equal((await app.send({ type: 'GET_NAVIGATION' }, owner)).navigation.url, book);
   const decoratedSection = `${section}?view=preview#exercise`;
   app.setUrl(decoratedSection);
   const saved = await app.send({ type: 'TAKE_SNAPSHOT', expectedUrl: section }, owner);
@@ -214,7 +214,7 @@ test('view and tracking parameters do not break canonical navigation guards or a
   assert.equal(app.actions.at(-1).expectedUrl, section);
   const before = app.actions.length;
   for (const expectedUrl of [section.replace('867169', '999'), section.replace('67546487', '67546488'),
-    section.replace('progressme.ru', 'platform.desharschool.ru'), 'https://progressme.ru/cabinet/school/materials/personal']) {
+    section.replace('progressme.ru', 'school-one.example'), 'https://progressme.ru/cabinet/school/materials/personal']) {
     for (const type of ['TAKE_SNAPSHOT', 'OPEN_MATERIAL_ITEM']) {
       assert.equal((await app.send({ type, expectedUrl, key: 'section' }, owner)).ok, false, `${type}: ${expectedUrl}`);
     }

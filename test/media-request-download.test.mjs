@@ -8,8 +8,8 @@ import { appendProblemEvent, createProblemReport } from '../src/lib/problem-repo
 
 const filename = '883a1997-622d-447f-8910-0a7dd7ba2040.jpg';
 const storagePath = `/files/LessonExerciseImages/${filename}`;
-const sourcePage = 'https://platform.desharschool.ru/lesson-editor/book/857133/lesson/13598158/section/66570000';
-const alias = `https://platform.desharschool.ru/lesson-editor/book/857133/lesson/13598158/section${storagePath}`;
+const sourcePage = 'https://progressme.ru/lesson-editor/book/857133/lesson/13598158/section/66570000';
+const alias = `https://progressme.ru/lesson-editor/book/857133/lesson/13598158/section${storagePath}`;
 const fallback = `https://media-y.progressme.ru${storagePath}`;
 const jpeg = new Uint8Array([255, 216, 255, 224, 0, 16, 74, 70, 73, 70, 255, 217]);
 const candidate = (id, url) => ({ id: `asset-${id}`, url, name: filename, sourcePage });
@@ -87,7 +87,7 @@ test('an explicit Edvibe URL is used for image and audio aliases independently o
 test('a media-host permission refusal cannot fall back to an already allowed editor origin', async () => {
   const permissions = [];
   const [file] = await downloadMediaAssets([candidate('alias', alias)], {
-    hasPermission: async origin => { permissions.push(origin); return origin === 'https://platform.desharschool.ru/*'; },
+    hasPermission: async origin => { permissions.push(origin); return origin === 'https://progressme.ru/*'; },
     fetchFile: async () => { assert.fail('No file request is authorized'); },
   });
   assert.deepEqual(permissions, ['https://media-y.progressme.ru/*']);

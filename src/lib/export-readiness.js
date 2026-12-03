@@ -7,7 +7,7 @@ const incomplete = reason => ({ allowed: false, reason });
  * Summary captures keep data=true, so this also works without hydrating bodies.
  * Raw-capture coverage.status does not describe crawl completion.
  */
-export function exportReadiness(state = {}) {
+export function exportReadiness(state = {}, isSourceOrigin) {
   const collection = state.collection;
   if (state.enabled || state.collectionLocked || collection?.status === "running")
     return incomplete("Дождитесь завершения сбора всей книги. Частичный архив скачать нельзя.");
@@ -22,7 +22,7 @@ export function exportReadiness(state = {}) {
     return incomplete("Книга собрана не полностью. Повторите сбор из содержания книги.");
   const expected = collection.expected;
   const coverage = buildCoverage({ snapshots, captures, dropped: state.dropped,
-    collection: { ...collection, expected: [...(Array.isArray(expected) ? expected : []), ...items.filter(item => item.url)] } });
+    collection: { ...collection, expected: [...(Array.isArray(expected) ? expected : []), ...items.filter(item => item.url)] } }, isSourceOrigin);
   let root;
   try { root = new URL(collection.rootUrl); } catch { return incomplete("Откройте содержание книги и повторите сбор."); }
   const book = root.pathname.match(/\/materials\/book\/(\d+)\/content\/?$/)?.[1];
@@ -33,8 +33,8 @@ export function exportReadiness(state = {}) {
   return { allowed: true, reason: "" };
 }
 
-export function assertExportReady(state) {
-  const readiness = exportReadiness(state);
+export function assertExportReady(state, isSourceOrigin) {
+  const readiness = exportReadiness(state, isSourceOrigin);
   if (!readiness.allowed) throw Object.assign(new Error(readiness.reason), { code: "incomplete_export" });
 }
 

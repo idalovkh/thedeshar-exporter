@@ -1,5 +1,6 @@
 import { fullHdSize } from './fullhd-image.js';
 
+export const MAX_ORIGINAL_PIXELS = 40_000_000;
 const MAX_BYTES = 100 * 1024 * 1024;
 const text = bytes => String.fromCharCode(...bytes);
 const u32 = (bytes, offset = 0, little = false) => new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(offset, little);
@@ -20,7 +21,7 @@ export async function acceptsImportOriginal(blob, metadata) {
   }
   if (!['image/jpeg', 'image/png', 'image/gif', 'image/webp'].includes(metadata.mimeType)) return false;
   const { width, height, orientation = 1 } = metadata;
-  if (![width, height].every(value => Number.isSafeInteger(value) && value > 0 && value <= 32768) || width * height > 40_000_000) return false;
+  if (![width, height].every(value => Number.isSafeInteger(value) && value > 0 && value <= 32768) || width * height > MAX_ORIGINAL_PIXELS) return false;
   if (!metadata.animated) return true;
   const frames = metadata.frameCount;
   if (!Number.isSafeInteger(frames) || frames < 1 || frames > 500) return false;

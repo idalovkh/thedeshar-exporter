@@ -14,12 +14,21 @@ export function memoryOPFS({ failWrites = false } = {}) {
         if (!entries.has(name)) { if (!create) throw new DOMException('Missing file', 'NotFoundError'); entries.set(name, { kind: 'file', value: new DiskFile() }); }
         const item = entries.get(name);
         return { async getFile() { return item.value; }, async createWritable() {
-          let parts = [], stopped = false;
+          let parts = [], stopped = false, position = 0, size = 0;
           return { async write(bytes) {
             if (failWrites) throw new DOMException('Disk full', 'QuotaExceededError');
             if (stopped) throw Error('Closed');
-            stats.largestWrite = Math.max(stats.largestWrite, bytes.byteLength || bytes.size || 0); stats.writes++; parts.push(bytes);
-          }, async close() { item.value = new DiskFile(parts); parts = []; stopped = true; }, async abort() { parts = []; stopped = true; } };
+            const data = new Blob([bytes]);
+            stats.largestWrite = Math.max(stats.largestWrite, data.size); stats.writes++;
+            if (position === size) parts.push(bytes);
+            else {
+              const previous = new Blob(parts);
+              parts = [previous.slice(0, position), new Uint8Array(Math.max(0, position - size)), bytes, previous.slice(position + data.size)];
+            }
+            position += data.size;
+            size = Math.max(size, position);
+          }, async seek(offset) { position = offset; },
+          async close() { item.value = new DiskFile(parts); parts = []; stopped = true; }, async abort() { parts = []; stopped = true; } };
         } };
       },
       async removeEntry(name) { if (!entries.delete(name)) throw new DOMException('Missing entry', 'NotFoundError'); },

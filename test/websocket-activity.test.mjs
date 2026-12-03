@@ -10,7 +10,7 @@ const response = (RequestId = 'author-request', IsSuccess = true) => ({ Class: '
   IsSuccess, Value: { Items: [], Count: 0, SectionId: 3 } });
 
 function page({ fetch } = {}) {
-  const location = new URL('https://platform.desharschool.ru/lesson-editor/book/1/lesson/2/section/3');
+  const location = new URL('https://progressme.ru/lesson-editor/book/1/lesson/2/section/3');
   const posts = [], listeners = [];
   const instances = new WeakSet();
   class Socket {
@@ -37,7 +37,7 @@ function page({ fetch } = {}) {
   reference = vm.runInContext('window', context);
   vm.runInContext(source, context);
   let revision = 0;
-  const command = enabled => context.postMessage({ source: 'thedeshar-exporter-v1', direction: 'command',
+  const command = enabled => context.postMessage({ source: 'material-exporter-v1', direction: 'command',
     type: 'CAPTURE_STATE', channel: 'activity-test-channel', enabled, revision: revision++ });
   command(true);
   const socket = new context.WebSocket('wss://proxy.progressme.ru/ws');
@@ -182,15 +182,28 @@ test('RPC tracking is bounded and reports overflow without retaining arbitrary r
 test('an old HTTP completion cannot decrement a new capture WebSocket count', async () => {
   let resolve;
   const env = page({ fetch: () => new Promise(done => { resolve = done; }) });
-  const pending = env.context.fetch('https://platform.desharschool.ru/api/lessons/2');
+  const pending = env.context.fetch('https://progressme.ru/api/lessons/2');
   assert.equal(env.pending(), 1);
   env.command(false); env.command(true);
   env.socket.send(JSON.stringify(request()));
   assert.equal(env.pending(), 1);
-  resolve({ url: 'https://platform.desharschool.ru/api/lessons/2', headers: { get: () => 'text/plain' } });
+  resolve({ url: 'https://progressme.ru/api/lessons/2', headers: { get: () => 'text/plain' } });
   await pending;
   await new Promise(done => setImmediate(done));
   assert.equal(env.pending(), 1);
   env.socket.receive(JSON.stringify(response()));
   assert.equal(env.pending(), 0);
+});
+
+test('pipeline counts matched authored replies and closed requests by operation without recording page payloads', () => {
+  const env = page();
+  env.socket.send(JSON.stringify(request()));
+  env.socket.receive(JSON.stringify(response()));
+  env.socket.send(JSON.stringify(request('second')));
+  env.socket.receive(JSON.stringify(response('second', false)));
+  env.socket.send(JSON.stringify(request('third')));
+  env.socket.emit('close');
+  const counts = env.posts.filter(row => row.direction === 'activity').at(-1).capturePipeline;
+  assert.deepEqual({ ...counts.exercises }, { requested: 3, received: 2, rejected: 1, disconnected: 1, recognized: 1 });
+  assert.doesNotMatch(JSON.stringify(counts), /private|RequestId|SectionId|Items|third/);
 });

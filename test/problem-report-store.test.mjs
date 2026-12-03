@@ -93,11 +93,21 @@ test('a failed diagnostic removal stays cleared in the current worker and refuse
 test('adopting a legacy report preserves it once and cannot resurrect a cleared workspace report', async () => {
   const app = harness();
   const legacy = await app.store.begin(7, { ownerTabId: 99, kind: 'download', book });
-  await app.store.adopt(7, 'workspace-book-71');
+  await app.store.adopt(7, 'workspace-book-71', 'https://progressme.ru/book/71');
   assert.equal((await app.store.get('workspace-book-71')).reportId, legacy.reportId);
   await app.store.clear('workspace-book-71');
   const restarted = createProblemReportStore(app.options);
-  await restarted.adopt(7, 'workspace-book-71');
+  await restarted.adopt(7, 'workspace-book-71', 'https://progressme.ru/book/71');
   assert.equal(await restarted.get('workspace-book-71'), null);
   assert.equal((await restarted.get(7)).reportId, legacy.reportId, 'The original record remains intact');
+});
+
+test('clearing a book before its first adoption cannot restore an older tab report after restart', async () => {
+  const app = harness();
+  const legacy = await app.store.begin(7, { ownerTabId: 99, kind: 'download', book });
+  await app.store.clear('workspace-book-71');
+  const restarted = createProblemReportStore(app.options);
+  await restarted.adopt(7, 'workspace-book-71', 'https://progressme.ru/book/71');
+  assert.equal(await restarted.get('workspace-book-71'), null);
+  assert.equal((await restarted.get(7)).reportId, legacy.reportId);
 });

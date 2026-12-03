@@ -3,7 +3,7 @@ import test from 'node:test';
 import { appendCollectionDiagnostic, collectionDiagnosticsForDownload, createCollectionDiagnostics,
   diagnosticPageUrl, recordCollectionFailure } from '../src/lib/collection-diagnostics.js';
 
-const page = 'https://platform.desharschool.ru/lesson-editor/book/856925/lesson/13595255/section/66556573';
+const page = 'https://progressme.ru/lesson-editor/book/856925/lesson/13595255/section/66556573';
 const at = '2026-11-05T07:00:00.000Z';
 
 test('diagnostics retain only known source routes without query strings and fragments', () => {
@@ -12,8 +12,8 @@ test('diagnostics retain only known source routes without query strings and frag
   assert.equal(diagnosticPageUrl('https://progressme.ru/cabinet/teacher/materials/book/4/content'), 'https://progressme.ru/cabinet/teacher/materials/book/4/content');
   assert.equal(diagnosticPageUrl('https://progressme.ru/lesson-editor/book/4/lesson/3/section'), 'https://progressme.ru/lesson-editor/book/4/lesson/3/section');
   for (const url of [page.replace('https:', 'http:'), page.replace('https://', 'https://user:secret@'),
-    page.replace('platform.desharschool.ru', 'platform.desharschool.ru.evil.test'),
-    page.replace('platform.desharschool.ru', 'platform.desharschool.ru:8080'),
+    page.replace('progressme.ru', 'progressme.ru.evil.test'),
+    page.replace('progressme.ru', 'progressme.ru:8080'),
     `${page}/account`, 'https://progressme.ru/api/lesson', 'https://progressme.ru/cabinet/school/materials', null]) {
     assert.equal(diagnosticPageUrl(url), '');
   }
@@ -49,6 +49,7 @@ test('capture and download project only allowlisted diagnostic fields and saniti
   assert.equal(output.version, 1);
   assert.equal(output.extensionVersion, '0.3.16');
   assert.equal(output.events[0].reason, undefined);
+  assert.equal(output.events[0].unrecognizedReason, true);
   assert.equal(output.events[0].lessonId, undefined);
   assert.deepEqual(output.events[0].network, { pending: 0, idleMs: 4000 });
   assert.equal(output.failure.sectionTitle, 'Section [REDACTED]');

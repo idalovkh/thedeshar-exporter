@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getView } from '../src/ui/view.js';
+import { getView } from './fixtures/legacy-dashboard/ui/view.js';
 import { resumeBook, resumeSection, savedResumeState } from './resume-ui-fixture.js';
 
 test('a retained checkpoint offers continuation and its original collection date', () => {

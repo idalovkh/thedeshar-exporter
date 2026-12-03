@@ -25,5 +25,5 @@ test('an already connected white label updates its persisted scripts before anot
   assert.equal(calls[0].world, 'ISOLATED');
   assert.deepEqual(calls[0].matches, [`${origin}/*`]);
   assert.deepEqual(calls[0].js, ['src/capture/source-binding.js', 'src/capture/navigation.js', 'src/capture/section-visit.js',
-    'src/capture/confirmed-lesson.js', 'src/capture/content.js']);
+    'src/capture/confirmed-lesson.js', 'src/capture/content.js', 'src/capture/inline-exporter.js']);
 });

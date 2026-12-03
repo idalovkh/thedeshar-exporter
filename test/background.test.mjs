@@ -5,13 +5,19 @@ import { createExporterContextFixture } from './exporter-context-fixture.js';
 import { createWorkspace } from '../src/lib/state.js';
 import { buildCoverage } from '../src/lib/coverage.js';
 
-const sourceUrl = 'https://platform.desharschool.ru/lesson-editor/book/1/lesson/2/section/3';
+const sourceUrl = 'https://progressme.ru/lesson-editor/book/1/lesson/2/section/3';
 const sourceSender = { id: 'test-extension', url: sourceUrl, frameId: 0, tab: { id: 7, url: sourceUrl } };
 const dashboardSender = { id: 'test-extension', url: 'chrome-extension://test-extension/exporter.html?tab=7', tab: { id: 99, url: 'chrome-extension://test-extension/exporter.html?tab=7' } };
 const documentToken = 'source-document-00000001';
+const offscreenSender = { id: 'test-extension', url: 'chrome-extension://test-extension/offscreen.html' };
+const exportJobId = 'fixture-export-job';
 
-function harness({ sessions = {}, records = new Map(), beforeUpdate = async () => {}, afterUpdate = async () => {}, cloneStorage = false,
+
+function harness({ sessions = {}, records = new Map(), beforeUpdate = async () => {}, afterUpdate = async () => {}, cloneStorage = false, exportJob = false,
   sourceResponse = message => message.type === 'MATERIAL_NAVIGATION' ? { ok: true, navigation: { url: sourceUrl, documentToken } } : { ok: true } } = {}) {
+  if (exportJob) sessions['book-download:fixture-book'] = {
+    id: exportJobId, workspaceId: 'fixture-book', storageId: 7, tabId: 7, kind: 'zip', view: { status: 'preparing' },
+  };
   let onMessage;
   let sourceConnected = true;
   let sourceOpen = true;
@@ -20,10 +26,10 @@ function harness({ sessions = {}, records = new Map(), beforeUpdate = async () =
   const actions = [];
   let reads = 0;
   const chrome = {
-    runtime: { id: 'test-extension', getURL: value => `chrome-extension://test-extension/${value}`, onMessage: { addListener: listener => { onMessage = listener; } }, sendMessage: async () => {} },
+    runtime: { id: 'test-extension', getURL: value => `chrome-extension://test-extension/${value}`, onMessage: { addListener: listener => { onMessage = listener; } }, sendMessage: async ({ type }) => type === 'OFFSCREEN_EXPORT_HAS_JOB' ? { ok: true, exists: true } : undefined },
     action: { onClicked: { addListener: () => {} } },
     storage: { session: {
-      get: async key => ({ [key]: sessions[key] }),
+      get: async key => key === null ? structuredClone(sessions) : ({ [key]: sessions[key] }),
       set: async value => Object.assign(sessions, value),
       remove: async key => { delete sessions[key]; },
     } },
@@ -41,6 +47,11 @@ function harness({ sessions = {}, records = new Map(), beforeUpdate = async () =
     },
   };
   const withExporterDocument = createExporterContextFixture(chrome);
+  if (exportJob) {
+    const getContexts = chrome.runtime.getContexts;
+    chrome.runtime.getContexts = filter => filter.contextTypes?.includes('OFFSCREEN_DOCUMENT')
+      ? Promise.resolve([{ documentUrl: offscreenSender.url }]) : getContexts(filter);
+  }
   installBackground(chrome, {
     readWorkspace: async id => { reads++; return records.get(id) || createWorkspace(id); },
     updateWorkspace: async (id, updater) => {
@@ -50,8 +61,10 @@ function harness({ sessions = {}, records = new Map(), beforeUpdate = async () =
       await afterUpdate(); records.set(id, state); return state;
     },
   });
+  const requestExport = (operation, payload, sender = offscreenSender, jobId = exportJobId) =>
+    new Promise(resolve => onMessage({ type: 'OFFSCREEN_EXPORT_REQUEST', jobId, operation, payload }, sender, resolve));
   return {
-    sessions, records, actions,
+    sessions, records, actions, requestExport,
     get reads() { return reads; },
     disconnect: (error = connectionError) => { sourceConnected = false; connectionError = error; },
     closeSource: () => { sourceOpen = false; },
@@ -74,6 +87,20 @@ test('page scripts cannot invoke dashboard management commands or spoof another 
   assert.equal((await app.send({ type: 'CAPTURE_READY' }, { ...sourceSender, frameId: 2 })).enabled, false);
 });
 
+test('the dashboard can no longer request archive metadata or raw records directly', async () => {
+  const app = harness();
+  for (const message of [
+    { type: 'GET_EXPORT_INFO' },
+    { type: 'GET_EXPORT_RECORDS', kind: 'snapshots', offset: 0, limit: 1, revision: 0 },
+  ]) {
+    const result = await app.send({ ...message, tabId: 7 });
+    assert.equal(result.ok, false, message.type);
+    assert.equal(result.error, 'Неизвестная команда.');
+    assert.equal(result.records, undefined);
+  }
+  assert.equal(app.reads, 0);
+});
+
 test('large workspaces use lightweight summaries and bounded revision-checked export pages', async () => {
   const text = 'x'.repeat(7 * 1024 * 1024);
   const state = { ...createWorkspace(7), exportRevision: 12,
@@ -81,19 +108,19 @@ test('large workspaces use lightweight summaries and bounded revision-checked ex
       assets: [{ url: 'https://files.example/picture.png' }] }],
     captures: Array.from({ length: 10 }, (_, index) => ({ kind: 'fetch', url: `https://progressme.ru/lessons/${index}`,
       pageUrl: sourceUrl, data: { exercises: [{ text, AudioUrl: `https://files.example/${index}.mp3` }] } })) };
-  const app = harness({ records: new Map([[7, state]]) });
+  const app = harness({ records: new Map([[7, state]]), exportJob: true });
   const summary = (await app.send({ type: 'GET_STATE', tabId: 7, summary: true })).state;
   assert.ok(JSON.stringify(summary).length < 20000, 'The progress view never transfers the 77 MiB of raw records');
   assert.equal(summary.snapshots[0].blocks, undefined);
   assert.equal(summary.captures[0].data, true);
   assert.equal(summary.assetInventory.length, 11);
   assert.deepEqual(buildCoverage(summary), buildCoverage(state));
-  const info = await app.send({ type: 'GET_EXPORT_INFO', tabId: 7 });
+  const info = await app.requestExport('GET_EXPORT_INFO');
   assert.deepEqual(info, { ok: true, revision: 12, snapshotCount: 1, captureCount: 10 });
   const captures = [];
   let offset = 0;
   while (offset < info.captureCount) {
-    const page = await app.send({ type: 'GET_EXPORT_RECORDS', tabId: 7, kind: 'captures', offset, limit: 4, revision: info.revision });
+    const page = await app.requestExport('GET_EXPORT_RECORDS', { kind: 'captures', offset, limit: 4, revision: info.revision });
     assert.equal(page.ok, true);
     assert.equal(page.records.length, 1, 'Two 7 MiB records must not share one runtime message');
     captures.push(...page.records); offset = page.nextOffset;
@@ -104,7 +131,7 @@ test('large workspaces use lightweight summaries and bounded revision-checked ex
   assert.equal(app.reads, 1, 'Progress refresh and export pages share the retained worker read');
   await app.send({ type: 'BEGIN_COLLECTION', tabId: 7 });
   await app.send({ type: 'SAVE_COLLECTION', tabId: 7, collection: { status: 'finished', rootUrl: sourceUrl } });
-  const stale = await app.send({ type: 'GET_EXPORT_RECORDS', tabId: 7, kind: 'snapshots', offset: 0, limit: 4, revision: 12 });
+  const stale = await app.requestExport('GET_EXPORT_RECORDS', { kind: 'snapshots', offset: 0, limit: 4, revision: 12 });
   assert.equal(stale.ok, false);
   assert.equal(stale.code, 'export_changed');
 });
@@ -126,18 +153,28 @@ test('summary media inventory follows capture append, snapshot replacement, and 
   currentSnapshot = { ...currentSnapshot, assets: [{ url: 'https://files.example/second.png' }] };
   await app.send({ type: 'TAKE_SNAPSHOT', tabId: 7 });
   assert.deepEqual((await summary()).assetInventory.map(asset => asset.url), ['https://files.example/second.png', 'https://files.example/audio.mp3']);
-  await app.send({ type: 'RESET_CAPTURE', tabId: 7 });
+  assert.equal((await app.send({ type: 'CLEAR_CAPTURE', tabId: 7 })).ok, true);
   assert.deepEqual((await summary()).assetInventory, []);
 });
 
-test('export paging rejects malformed or foreign requests before exposing records', async () => {
-  const app = harness();
+test('offscreen export paging rejects malformed requests, foreign senders and unknown jobs', async () => {
+  const app = harness({ exportJob: true });
+  assert.equal((await app.requestExport('GET_EXPORT_INFO')).ok, true);
   for (const payload of [{ kind: 'unknown', offset: 0, limit: 4 }, { kind: 'snapshots', offset: -1, limit: 4 },
     { kind: 'snapshots', offset: 0, limit: 33 }, { kind: 'snapshots', offset: 1, limit: 4 }]) {
-    assert.equal((await app.send({ type: 'GET_EXPORT_RECORDS', tabId: 7, revision: 0, ...payload })).ok, false);
+    const result = await app.requestExport('GET_EXPORT_RECORDS', { revision: 0, ...payload });
+    assert.equal(result.ok, false);
+    assert.match(result.error, /Недопустимая страница/);
+    assert.equal(result.records, undefined);
   }
-  assert.equal((await app.send({ type: 'GET_EXPORT_INFO', tabId: 7 }, sourceSender)).ok, false);
-  assert.equal((await app.send({ type: 'GET_EXPORT_RECORDS', tabId: 7, kind: 'captures', offset: 0, limit: 4, revision: 0 }, sourceSender)).ok, false);
+  const pages = { kind: 'captures', offset: 0, limit: 4, revision: 0 };
+  for (const sender of [sourceSender, dashboardSender, { ...offscreenSender, id: 'foreign-extension' }]) {
+    assert.equal((await app.requestExport('GET_EXPORT_INFO', undefined, sender)).ok, false);
+    const result = await app.requestExport('GET_EXPORT_RECORDS', pages, sender);
+    assert.equal(result.ok, false);
+    assert.equal(result.records, undefined);
+  }
+  assert.equal((await app.requestExport('GET_EXPORT_RECORDS', pages, offscreenSender, 'other-job')).ok, false);
 });
 
 test('current visit status is guarded and archived author data cannot manufacture a fresh acknowledgement', async () => {
@@ -176,7 +213,7 @@ test('source navigation can reload only the guarded current lesson while capture
   await app.send({ type: 'START_CAPTURE', tabId: 7 });
   assert.equal((await app.send({ type: 'NAVIGATE_SOURCE', tabId: 7, url: sourceUrl, expectedUrl: sourceUrl })).ok, true);
   assert.deepEqual(app.actions.filter(action => action.type === 'NAVIGATE_SOURCE'), [{ id: 7, type: 'NAVIGATE_SOURCE',
-    expectedUrl: sourceUrl, expectedDocumentToken: documentToken, url: sourceUrl, reload: true }]);
+    commandId: undefined, expectedUrl: sourceUrl, expectedDocumentToken: documentToken, url: sourceUrl, reload: true }]);
   assert.equal((await app.send({ type: 'NAVIGATE_SOURCE', tabId: 7, url: sourceUrl.replace('/section/3', '/section/4'), expectedUrl: sourceUrl })).ok, false);
   assert.equal((await app.send({ type: 'NAVIGATE_SOURCE', tabId: 7, url: sourceUrl, expectedUrl: sourceUrl.replace('/lesson/2', '/lesson/9') })).ok, false);
   assert.equal(app.actions.filter(action => action.type === 'NAVIGATE_SOURCE').length, 1);
@@ -211,7 +248,7 @@ test('collection resumes after worker restart but not after the browser session 
   assert.equal((await harness().send({ type: 'CAPTURE_READY' }, sourceSender)).enabled, false);
 });
 
-for (const command of ['CLEAR_CAPTURE', 'RESET_CAPTURE']) test(`${command} serializes after in-flight source writes`, async () => {
+test('CLEAR_CAPTURE serializes after in-flight source writes', async () => {
   let unblock;
   let entered;
   const started = new Promise(resolve => { entered = resolve; });
@@ -220,9 +257,9 @@ for (const command of ['CLEAR_CAPTURE', 'RESET_CAPTURE']) test(`${command} seria
   const app = harness({ beforeUpdate: async () => { if (++updates === 1) { entered(); await blocked; } } });
   await app.send({ type: 'BEGIN_COLLECTION', tabId: 7 });
   await app.send({ type: 'START_CAPTURE', tabId: 7 });
-  const event = app.send({ type: 'CAPTURE_EVENT', event: { kind: 'fetch', url: 'https://platform.desharschool.ru/lessons/2', data: { lesson: { id: 2 } } } }, sourceSender);
+  const event = app.send({ type: 'CAPTURE_EVENT', event: { kind: 'fetch', url: 'https://progressme.ru/lessons/2', data: { lesson: { id: 2 } } } }, sourceSender);
   await started;
-  const clearing = app.send({ type: command, tabId: 7 });
+  const clearing = app.send({ type: 'CLEAR_CAPTURE', tabId: 7 });
   unblock();
   await Promise.all([event, clearing]);
   assert.equal(app.records.get(7).captures.length, 0);
@@ -320,22 +357,21 @@ test('unscoped collector navigation keeps its existing polling behavior', async 
   assert.deepEqual(await app.send({ type: 'GET_NAVIGATION', tabId: 7 }), response);
 });
 
-test('a closed source produces a separate friendly error and can still be reset', async () => {
+test('a closed source produces a separate friendly error and releases its capture', async () => {
   const app = harness();
   await app.send({ type: 'BEGIN_COLLECTION', tabId: 7 });
   app.closeSource();
-  for (const type of ['GET_SOURCE', 'GET_NAVIGATION', 'TAKE_SNAPSHOT', 'START_CAPTURE', 'RECONNECT_SOURCE']) {
-    if (type === 'RECONNECT_SOURCE') await app.send({ type: 'END_COLLECTION', tabId: 7 });
+  for (const type of ['GET_NAVIGATION', 'TAKE_SNAPSHOT', 'START_CAPTURE']) {
     const response = await app.send({ type, tabId: 7 });
     assert.equal(response.code, 'source_closed', type);
     assert.match(response.error, /Вкладка с учебником закрыта/, type);
     assert.doesNotMatch(response.error, /No tab with id/, type);
   }
-  assert.equal((await app.send({ type: 'RESET_CAPTURE', tabId: 7 })).ok, true);
+  assert.equal((await app.send({ type: 'END_COLLECTION', tabId: 7 })).ok, true);
   assert.equal(app.actions.some(action => action.type === 'reload'), false);
 });
 
-test('explicit reconnect stops capture and reloads only the selected source without changing its archive', async () => {
+test('the retired reconnect command leaves capture, the source and the archive untouched', async () => {
   const state = { ...createWorkspace(7),
     snapshots: [{ url: sourceUrl, blocks: [{ text: 'Retained page' }] }],
     captures: [{ kind: 'fetch', data: { lesson: { id: 2 } } }],
@@ -344,20 +380,22 @@ test('explicit reconnect stops capture and reloads only the selected source with
   const original = structuredClone(state);
   const app = harness({ records: new Map([[7, state]]), sessions: { 'capture:7': true } });
   app.disconnect();
-  assert.equal((await app.send({ type: 'RECONNECT_SOURCE', tabId: 7 })).ok, true);
+  const result = await app.send({ type: 'RECONNECT_SOURCE', tabId: 7 });
+  assert.equal(result.ok, false);
+  assert.equal(result.error, 'Неизвестная команда.');
   assert.deepEqual(app.records.get(7), original);
-  assert.equal(app.sessions['capture:7'], undefined);
-  assert.deepEqual(app.actions, [{ id: 7, type: 'CAPTURE_STOP', captureId: null }, { type: 'reload', id: 7 }]);
+  assert.equal(app.sessions['capture:7'], true);
+  assert.deepEqual(app.actions, []);
 });
 
-test('reconnect refuses to reload during the owner collection or after the source leaves materials', async () => {
+test('the retired reconnect command cannot interfere with an active run or reload a non-book page', async () => {
   const app = harness();
   await app.send({ type: 'BEGIN_COLLECTION', tabId: 7 });
   await app.send({ type: 'BEGIN_COLLECTION', tabId: 7 });
   await app.send({ type: 'START_CAPTURE', tabId: 7 });
   const response = await app.send({ type: 'RECONNECT_SOURCE', tabId: 7 });
   assert.equal(response.ok, false);
-  assert.match(response.error, /Сначала остановите сбор/);
+  assert.equal(response.error, 'Неизвестная команда.');
   assert.equal(app.sessions['capture:7'], true);
   assert.equal(app.sessions['collection:7'].ownerTabId, 99);
   assert.equal(app.actions.some(action => action.type === 'reload'), false);

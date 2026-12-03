@@ -1,7 +1,7 @@
-import { exportReadiness } from "../lib/export-readiness.js";
-import { collectionResumeInfo } from "../lib/collection-resume.js";
-import { sourceBookKey } from "../lib/book-workspaces.js";
-import { navigationBlockMessage } from "../lib/navigation-block-reasons.js";
+import { exportReadiness } from "../../../../src/lib/export-readiness.js";
+import { collectionResumeInfo } from "../../../../src/lib/collection-resume.js";
+import { sourceBookKey } from "../../../../src/lib/book-workspaces.js";
+import { navigationBlockMessage } from "../../../../src/lib/navigation-block-reasons.js";
 
 function isBookContents(source) {
   try {

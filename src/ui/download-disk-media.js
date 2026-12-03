@@ -3,7 +3,7 @@ import { buildMediaRequestUrls } from '../lib/media-request-urls.js';
 import { createExportResources } from '../lib/export-resources.js';
 import { createWebpOptimizer } from '../lib/webp-optimizer.js';
 import { inspectRasterImage, rasterImageSource } from '../lib/raster-image-metadata.js';
-import { acceptsImportOriginal } from '../lib/import-original-admission.js';
+import { acceptsImportOriginal, MAX_ORIGINAL_PIXELS } from '../lib/import-original-admission.js';
 import { hashArchiveMedia } from '../lib/media-sha256.js';
 import { archiveSizeError } from '../lib/archive.js';
 import { safeFilename } from '../lib/security.js';
@@ -75,8 +75,10 @@ export async function downloadDiskMedia(candidates, { spool, signal, resources: 
     assetId: asset.id, url, sourcePage: asset.sourcePage, status, ...details,
   });
   const fail = (group, error, details = {}) => {
+    const message = error.reason === 'network_error' ? 'Не удалось скачать файл после повторных попыток.'
+      : error.message || 'Не удалось получить файл.';
     for (const index of group.indices) {
-      results[index] = { ...candidates[index], status: 'failed', error: error.message || 'Не удалось получить файл.' };
+      results[index] = { ...candidates[index], status: 'failed', error: message };
       diagnose(candidates[index], group.url, 'failed', { ...details, reason: error.reason || 'download_failed' });
       completed++;
       missing++;
@@ -121,6 +123,7 @@ export async function downloadDiskMedia(candidates, { spool, signal, resources: 
         let timer, writer;
         const restart = () => { clearTimeout(timer); timer = setTimeout(abortFile, timeoutMs); };
         const started = performance.now(), details = { attempt, receivedBytes: 0 };
+        group.details = details;
         restart();
         diagnose(asset, group.url, 'started', details);
         active.set(first, { name: asset.name, loaded: 0, total: undefined }); report();
@@ -165,10 +168,12 @@ export async function downloadDiskMedia(candidates, { spool, signal, resources: 
             return group;
           }
         } catch (error) {
+          details.elapsedMs = Math.round(performance.now() - started);
           if (writer) try { await writer.abort(); } catch { /* The real error wins. */ }
           if (FATAL.has(error.code) || operation.signal.aborted) throw error;
           if (controller.signal.aborted) throw Object.assign(new Error('Сервер файла долго не передавал данные. Повторите скачивание.'), { reason: 'timeout' });
-          if (!(error instanceof TypeError) || attempt === 3) throw error;
+          if (!(error instanceof TypeError)) throw error;
+          if (attempt === 3) throw Object.assign(error, { reason: error.reason || 'network_error' });
           diagnose(asset, group.url, 'retrying', { ...details, reason: 'network_error' });
         } finally {
           clearTimeout(timer); controller.abort(); operation.signal.removeEventListener('abort', abortFile);
@@ -185,7 +190,7 @@ export async function downloadDiskMedia(candidates, { spool, signal, resources: 
       try { const downloaded = await fetchGroup(group); if (downloaded) await queue.push(downloaded); }
       catch (error) {
         if (FATAL.has(error.code) || operation.signal.aborted) throw error;
-        await spool.remove(group.name); fail(group, error);
+        await spool.remove(group.name); fail(group, error, group.details);
       }
     }
   }
@@ -237,9 +242,10 @@ export async function downloadDiskMedia(candidates, { spool, signal, resources: 
         try { accepted = await acceptsImportOriginal(file.data, metadata); }
         catch (error) { error.code ||= 'storage_error'; throw error; }
         if (!accepted) {
-          const asset = candidates[group.indices[0]];
-          diagnose(asset, group.url, 'failed', { ...group.details, reason: 'export_resources' });
-          throw Object.assign(new Error(`Для обработки изображения «${safeFilename(asset.name || 'изображение')}» не хватает свободной памяти. Сохранить его без сжатия нельзя. Закройте лишние приложения и повторите скачивание. Если ошибка повторится, скачайте отчёт и пришлите нам.`), { code: 'export_resources' });
+          const { width, height } = metadata;
+          const limit = width * height > MAX_ORIGINAL_PIXELS ? ` Лимит для оригинала — ${MAX_ORIGINAL_PIXELS / 1_000_000} Мп.` : '';
+          throw Object.assign(new Error(`Не удалось уменьшить изображение ${width} × ${height}. Оригинал превышает ограничения импортёра.${limit}`),
+            { reason: 'image_dimensions_limit' });
         }
         file.mimeType = metadata.mimeType; originalImage = true;
       } else {

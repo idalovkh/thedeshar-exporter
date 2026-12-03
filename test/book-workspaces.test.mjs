@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createBookWorkspaces } from '../src/lib/book-workspaces.js';
+import { rememberSourceOrigin } from '../src/lib/source-origins.js';
 
 const url = id => `https://progressme.ru/cabinet/school/materials/book/${id}/content`;
 function fixture(legacy = []) {
@@ -39,10 +40,11 @@ test('legacy books retain their physical record keys and all duplicate results',
 
 test('concurrent opens of a book share one workspace and different origins stay isolated', async () => {
   const { catalogue } = fixture();
+  await rememberSourceOrigin({ storage: { local: { async set() {} } } }, 'https://school-one.example');
   const [first, second] = await Promise.all([
     catalogue.resolve({ sourceTabId: 7, url: url(71) }), catalogue.resolve({ sourceTabId: 8, url: url(71) }),
   ]);
   assert.equal(first.workspaceId, second.workspaceId);
-  const other = await catalogue.resolve({ sourceTabId: 9, url: url(71).replace('progressme.ru', 'platform.desharschool.ru') });
+  const other = await catalogue.resolve({ sourceTabId: 9, url: url(71).replace('progressme.ru', 'school-one.example') });
   assert.notEqual(other.workspaceId, first.workspaceId);
 });

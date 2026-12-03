@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createSourceReplacement } from '../src/ui/source-replacement.js';
+import { createSourceReplacement } from './fixtures/legacy-dashboard/ui/source-replacement.js';
 
 test('replacement adopts its new source before commit without replacing the dashboard', async () => {
   let source = 7;

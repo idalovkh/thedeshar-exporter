@@ -98,7 +98,7 @@ for (const entry of ['10', 'for-homework', 'lesson', 'bootstrap']) {
 }
 
 test('another book, origin, blocked page or invalid stored contents cannot acquire a lease or navigate', async () => {
-  for (const options of [{ sourceBook: '99' }, { origin: 'https://platform.desharschool.ru' }, { blocked: true },
+  for (const options of [{ sourceBook: '99' }, { origin: 'https://school-one.example' }, { blocked: true },
     { rootUrl: resumeSection }, { rootUrl: `${resumeBook}?redirect=other` }, { rootUrl: `${resumeBook}#other` }]) {
     const app = source(options), before = structuredClone(app.state);
     const report = await collect(app);

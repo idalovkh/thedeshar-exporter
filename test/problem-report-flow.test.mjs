@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { collectAssets, downloadMediaAssets } from '../src/ui/assets.js';
-import { createProblemReporter } from '../src/ui/problem-report.js';
+import { createProblemReporter } from './fixtures/legacy-dashboard/ui/problem-report.js';
 import { createProblemReportStore } from '../src/lib/problem-report-store.js';
 import { assertExportFilesReady } from '../src/lib/export-readiness.js';
 

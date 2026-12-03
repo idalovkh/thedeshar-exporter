@@ -5,8 +5,8 @@ import { collectionDiagnosticsForDownload } from '../src/lib/collection-diagnost
 import { projectProblemEvent } from '../src/lib/problem-report.js';
 import { withCollectionTransitions } from './collection-transition-fixture.js';
 
-const bookUrl = 'https://platform.desharschool.ru/cabinet/school/materials/book/1/content';
-const sectionUrl = id => `https://platform.desharschool.ru/lesson-editor/book/1/lesson/2/section/${id}`;
+const bookUrl = 'https://progressme.ru/cabinet/school/materials/book/1/content';
+const sectionUrl = id => `https://progressme.ru/lesson-editor/book/1/lesson/2/section/${id}`;
 
 function source({ delay = 4, renderDelay = 3, failure = '', identical = false, reloadFailure = '', incomplete = false, recoverAfter = Infinity } = {}) {
   let position = 'book', generation = 1, visit = 1, polls = 0, reloads = 0;

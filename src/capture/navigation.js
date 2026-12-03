@@ -1,12 +1,15 @@
 /* Read-only navigation through the source site's known material controls. */
 (() => {
   'use strict';
-  if (globalThis.__thedesharNavigation) return;
+  if (globalThis.__materialExporterNavigation) return;
 
   const MAX_ITEMS = 1000;
-  const HOSTS = new Set(['progressme.ru', 'platform.desharschool.ru']);
   const PARTIAL_WARNING = 'Обход охватывает только загруженные элементы страницы; отсутствие других уроков и разделов не подтверждается.';
   const normalize = value => String(value || '').replace(/\s+/g, ' ').trim();
+  const controlLabel = element => normalize(String(element.innerText || '').replace(/\p{Co}/gu, ' '));
+  const lessonLabels = new Set(['открыть урок', 'open lesson', 'open a unit']);
+  const homeworkLabels = new Set(['для домашней работы', 'for homework', 'exercises for homework']);
+  const homeworkSelector = '.lesson-viewer-section-right_additional';
   let bookInventory = null;
   let observedNavigation = null;
 
@@ -14,7 +17,7 @@
     try {
       const url = new URL(value);
       if (url.protocol !== 'https:' || url.port || url.username || url.password ||
-          !HOSTS.has(url.hostname) && url.origin !== globalThis.__thedesharExporterSourceOrigin) return null;
+          (url.origin !== 'https://progressme.ru' && url.origin !== globalThis.__materialExporterSourceOrigin)) return null;
       const book = url.pathname.match(/^\/cabinet\/(?:school|teacher)\/materials\/book\/(\d+)\/content\/?$/);
       const lesson = url.pathname.match(/^\/lesson-editor\/book\/(\d+)\/lesson\/(\d+)(?:\/section(?:\/(\d+|for-homework))?)?\/?$/);
       if (!book && !lesson) return null;
@@ -46,7 +49,7 @@
     // Only known source routes identify a lesson/section. Generic DOM IDs and
     // Vue component internals do not provide a trustworthy material identity.
     try {
-      const target = routeFor(new URL(href, location.href).href);
+      const target = routeFor(new URL(href, document.baseURI || location.href).href);
       return target?.kind === 'lesson' && target.materialId === route.materialId &&
         new URL(target.url).origin === location.origin ? target : null;
     } catch { return null; }
@@ -63,9 +66,13 @@
   }
 
   function lessonIdentities(button, card, route) {
-    const links = [button, ...card.querySelectorAll('a[href]')].filter(element => element.closest('.unit_li') === card);
+    const wrapper = button.closest('a[href]');
+    if (wrapper && wrapper.closest('.unit_li') !== card) return null;
+    const directLinks = [button, wrapper].filter(link => link && link.getAttribute('href') !== null);
+    if (directLinks.some(link => !linkedLesson(link, route))) return null;
+    const cardLinks = [...card.querySelectorAll('a[href]')].filter(element => element.closest('.unit_li') === card);
     const ids = [button.getAttribute('data-lesson-id'), card.getAttribute('data-lesson-id'),
-      ...links.map(link => linkedLesson(link, route)?.lessonId)];
+      ...[...directLinks, ...cardLinks].map(link => linkedLesson(link, route)?.lessonId)];
     return new Set(ids.filter(id => /^0*[1-9]\d*$/.test(id || '')));
   }
 
@@ -90,14 +97,33 @@
 
     const [button] = buttons;
     const identities = lessonIdentities(button, card, route);
-    if (identities.size > 1) return reject('identity');
+    if (!identities || identities.size > 1) return reject('identity');
 
     const desktopButton = desktop.includes(button);
-    const recognized = desktopButton ? normalize(button.innerText) === 'Открыть урок' : Boolean(button.querySelector('.iconedv-Arrow-Right'));
+    const recognized = desktopButton ? lessonLabels.has(controlLabel(button).toLowerCase()) : Boolean(button.querySelector('.iconedv-Arrow-Right'));
     const sourceId = identities.values().next().value || '';
     if (otherLessonAction(button) || !recognized && !sourceId) return reject(desktopButton ? 'label' : 'icon');
     if (!enabled(button)) return reject('disabled');
     return { button, sourceId };
+  }
+
+  function homeworkControl(container, route) {
+    const label = controlLabel(container);
+    const linkedChildren = [...container.querySelectorAll('a[href]')].filter(link => link.closest(homeworkSelector) === container && visible(link));
+    const links = new Set([container, container.closest('a[href]'), ...linkedChildren]
+      .filter(link => link && link.getAttribute('href') !== null));
+    const verified = [...links].filter(link => {
+      const target = linkedLesson(link, route);
+      return target?.lessonId === route.lessonId && target.sectionId === 'for-homework';
+    });
+    if (!verified.length && !homeworkLabels.has(label.toLowerCase())) return null;
+    if (!enabled(container) || links.size > 1 || (links.size && !verified.length)) return { conflict: true };
+    const element = verified[0] || container;
+    if (verified.length) {
+      const target = element.getAttribute('target') ?? document.querySelector('base[target]')?.getAttribute('target');
+      if ((target && target.toLowerCase() !== '_self') || element.getAttribute('download') !== null) return { conflict: true };
+    }
+    return { element, title: label || controlLabel(element) || 'Для домашней работы' };
   }
 
   function scan() {
@@ -141,7 +167,7 @@
     let content = '';
     let readinessReason = '';
     let exerciseState;
-    let bookState;
+    let bookState, groupState;
     let ready = document.readyState !== 'loading';
     if (route.kind === 'book') {
       const heading = [...document.querySelectorAll('h1')].find(element => visible(element) &&
@@ -152,7 +178,7 @@
         if (failure) {
           lessonButton ||= { cardIndex: index + 1, ...failure };
           if (failure.cause === 'disabled') block('invalid_item', 'Некоторые элементы навигации недоступны или не имеют однозначного названия.');
-          else block('lesson_button', 'Карточка урока не содержит единственную распознанную кнопку «Открыть урок».');
+          else block('lesson_button', 'Не удалось однозначно определить кнопку открытия урока.');
           continue;
         }
         const label = button.innerText;
@@ -167,6 +193,7 @@
       ready = ready && entries.length > 0;
       const groups = [...document.querySelectorAll('.section_accordion_li-inner')].filter(group => visible(group) && group.closest('.section_accordion_list'));
       const closed = groups.filter(group => !group.classList.contains('open'));
+      groupState = { total: groups.length, closed: closed.length };
       if (closed.length) {
         ready = false;
         readinessReason = `Раскрываем разделы учебника: осталось ${closed.length}.`;
@@ -207,10 +234,16 @@
         if (section.classList.contains('separator') || section.querySelector('.iconedv-Plus')) continue;
         add(section, section.innerText, 'section', route.sectionId !== 'for-homework' && section.classList.contains('current'), sectionIdentity(section, route));
       }
-      for (const homework of limited('.lesson-viewer-section-right_additional')) {
-        // Source icon fonts expose private-use glyphs alongside the text label.
-        const label = normalize(String(homework.innerText || '').replace(/\p{Co}/gu, ' '));
-        if (label === 'Для домашней работы') add(homework, label, 'homework', route.sectionId === 'for-homework');
+      const homework = new Map();
+      for (const container of limited(homeworkSelector)) {
+        const control = homeworkControl(container, route);
+        if (control?.conflict) block('invalid_item', 'Не удалось однозначно определить переход к домашней работе.');
+        else if (control) homework.set(control.element, control.title);
+      }
+      if (homework.size > 1) {
+        block('invalid_item', 'Не удалось однозначно определить переход к домашней работе.');
+      } else {
+        for (const [element, label] of homework) add(element, label, 'homework', route.sectionId === 'for-homework');
       }
     }
 
@@ -237,7 +270,7 @@
       items: entries.slice(0, MAX_ITEMS).map(entry => entry.item), ready: ready && !blocked, blocked,
       ...(blocked ? { blockedReasonCode } : {}), readinessReason, ...(exerciseState ? { exerciseState } : {}),
       ...(lessonButton && ['lesson_button', 'invalid_item'].includes(blockedReasonCode) ? { lessonButton } : {}),
-      ...(bookState ? { bookState } : {}), contentSignature: signature(content), warnings }, entries, titleCounts };
+      ...(bookState ? { bookState, groupState } : {}), contentSignature: signature(content), warnings }, entries, titleCounts };
   }
 
   function observe(scanned) {
@@ -296,7 +329,7 @@
         observedNavigation.controls.get(target.item.key) !== target.element) return { ok: false, code: 'navigation_stale', error: 'Список материала изменился. Повторно прочитайте навигацию перед переходом.' };
       if (!enabled(target.element)) return { ok: false, error: 'Элемент навигации больше не доступен.' };
       target.element.click();
-      return { ok: true, key: target.item.key, kind: target.item.kind, title: target.item.title };
+      return { ok: true, clicked: true, itemIndex: entries.indexOf(target) + 1, key: target.item.key, kind: target.item.kind, title: target.item.title, sourceId: target.item.sourceId };
     } catch { return { ok: false, error: 'Не удалось безопасно открыть элемент навигации.' }; }
   }
 
@@ -305,5 +338,5 @@
       ...(navigation.lessonButton ? { lessonButton: navigation.lessonButton } : {}) };
   }
 
-  globalThis.__thedesharNavigation = Object.freeze({ inspect, open, prepare, setBookInventory });
+  globalThis.__materialExporterNavigation = Object.freeze({ inspect, open, prepare, setBookInventory });
 })();

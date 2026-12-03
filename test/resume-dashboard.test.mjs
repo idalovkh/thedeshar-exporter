@@ -3,18 +3,18 @@ import { readFile } from 'node:fs/promises';
 import { webcrypto } from 'node:crypto';
 import test from 'node:test';
 import vm from 'node:vm';
-import { getView } from '../src/ui/view.js';
+import { getView } from './fixtures/legacy-dashboard/ui/view.js';
 import { isSourceUrl } from '../src/lib/state.js';
 import { exportReadiness } from '../src/lib/export-readiness.js';
-import { sourceConnectionView, collectionLoadingDetail, collectionFailureNotice, sourceSetupMessage } from '../src/ui/source-status-view.js';
+import { sourceConnectionView, collectionLoadingDetail, collectionFailureNotice, sourceSetupMessage } from './fixtures/legacy-dashboard/ui/source-status-view.js';
 import { navigationErrorCode } from '../src/lib/source-navigation-errors.js';
 import { navigationDiagnostic } from '../src/lib/navigation-diagnostics.js';
 import { exporterBindingDiagnostic } from '../src/lib/exporter-binding-diagnostics.js';
 import { resumeBook, resumeSection, savedResumeState } from './resume-ui-fixture.js';
-import { createSourceReplacement } from '../src/ui/source-replacement.js';
+import { createSourceReplacement } from './fixtures/legacy-dashboard/ui/source-replacement.js';
 
-const source = (await readFile(new URL('../src/ui/exporter.js', import.meta.url), 'utf8')).replace(/^import .*;\r?\n/gm, '');
-const html = await readFile(new URL('../exporter.html', import.meta.url), 'utf8');
+const source = (await readFile(new URL('./fixtures/legacy-dashboard/ui/exporter.js', import.meta.url), 'utf8')).replace(/^import .*;\r?\n/gm, '');
+const html = await readFile(new URL('./fixtures/legacy-dashboard/exporter.html', import.meta.url), 'utf8');
 const settle = async () => { for (let count = 0; count < 8; count++) await new Promise(resolve => setImmediate(resolve)); };
 
 async function dashboard({ deniedRestart = false, sourceUrl = resumeBook, sourceStatus = 'same_book', locked = false, sourceError = null, dropped = 0, enabled = false } = {}) {

@@ -1,3 +1,5 @@
+import { exportDiagnosticContext } from './export-diagnostic-context.js';
+import { collectionOperationDiagnostic } from './collection-operation-diagnostic.js';
 import { redactSensitive } from './security.js';
 import { navigationErrorCode } from './source-navigation-errors.js';
 import { diagnosticPageUrl, navigationDiagnostic } from './navigation-diagnostics.js';
@@ -10,9 +12,10 @@ const MAX_TITLE_LENGTH = 500;
 const STATUSES = new Set(['started', 'waiting', 'ready', 'saved', 'retrying', 'finished', 'failed', 'cancelled']);
 const REASONS = new Set(['section_loading_timeout', 'section_render_timeout', 'navigation_timeout', 'source_disconnected', 'source_timeout', 'source_closed', 'source_changed', 'source_update_required',
   'navigation_blocked', 'snapshot_error', 'author_data_missing', 'author_data_incomplete', 'interrupted',
-  'operation_failed', 'section_list_changed', 'document_load_timeout', 'navigation_stale', 'cancelled',
+  'stale_collection', 'stale_capture', 'collection_locked', 'source_lesson_unconfirmed', 'operation_failed', 'section_list_changed', 'document_load_timeout', 'navigation_stale', 'cancelled',
   'source_loading', 'source_network_error', 'source_security_error', 'source_interrupted', 'source_unavailable',
   'source_left_page', 'transition_timeout', 'retry_exhausted', 'exporter_binding_mismatch', 'resume_structure_changed', 'resume_unavailable']);
+export const knownCollectionReason = reason => REASONS.has(reason);
 const AUTHOR_STATES = new Set(['received', 'incomplete', 'unobserved', 'unknown']);
 
 export const COLLECTION_STAGE_LABELS = Object.freeze({
@@ -41,7 +44,7 @@ function titleForDiagnostics(value) {
 
 function diagnosticContext(value) {
   if (!value || typeof value.stage !== 'string' || !Object.hasOwn(COLLECTION_STAGE_LABELS, value.stage)) return null;
-  const context = { stage: value.stage, ...pageReadinessDiagnostic(value) };
+  const context = { stage: value.stage, ...pageReadinessDiagnostic(value), ...collectionOperationDiagnostic(value), ...exportDiagnosticContext(value) };
   for (const key of ['url', 'lastSavedUrl', 'expectedUrl', 'observedUrl']) {
     const url = diagnosticPageUrl(value[key]);
     if (url) context[key] = url;
@@ -58,6 +61,7 @@ function diagnosticContext(value) {
   if (binding) context.binding = binding;
   if (typeof value.browserLoading === 'boolean') context.browserLoading = value.browserLoading;
   if (REASONS.has(value.reason)) context.reason = value.reason;
+  else if (value.reason || value.unrecognizedReason === true) context.unrecognizedReason = true;
   return context;
 }
 
@@ -101,6 +105,7 @@ export function appendCollectionDiagnostic(diagnostics, value) {
   if (!Array.isArray(diagnostics?.events)) return;
   const event = diagnosticEvent(value, value?.at ?? new Date().toISOString());
   if (!event) return;
+  if (event.status === 'failed' && !diagnostics.firstFailure) diagnostics.firstFailure = event;
   diagnostics.events.push(event);
   const overflow = diagnostics.events.length - MAX_EVENTS;
   if (overflow > 0) {
@@ -121,6 +126,8 @@ export function collectionDiagnosticsForDownload(diagnostics) {
   const overflow = Math.max(0, diagnostics.events.length - MAX_EVENTS);
   result.omittedEvents = Math.min(Number.MAX_SAFE_INTEGER, previousOmitted + overflow);
   result.events = diagnostics.events.slice(-MAX_EVENTS).map(value => diagnosticEvent(value)).filter(Boolean);
+  const firstFailure = diagnosticEvent(diagnostics.firstFailure);
+  if (firstFailure) result.firstFailure = firstFailure;
   const failure = diagnosticFailure(diagnostics.failure);
   if (failure) result.failure = failure;
   return result;

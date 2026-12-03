@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createProblemReporter } from '../src/ui/problem-report.js';
+import { createProblemReporter } from './fixtures/legacy-dashboard/ui/problem-report.js';
 import { createProblemReport } from '../src/lib/problem-report.js';
 
 const book = { rootUrl: 'https://progressme.ru/cabinet/school/materials/book/71/content', title: 'Book' };

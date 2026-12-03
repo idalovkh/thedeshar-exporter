@@ -29,12 +29,15 @@ export function createBookWorkspaces({ storage, sessionStorage = storage, listLe
     const stored = (await storage.get(CATALOGUE))[CATALOGUE];
     const entries = Array.isArray(stored?.entries) ? stored.entries : [];
     const bindings = (await sessionStorage.get(BINDINGS))[BINDINGS] || {};
-    if (stored?.durable) return entries.map(entry => ({ ...entry, ...bindings[entry.workspaceId] }));
+    if (stored?.durable) return entries.map(entry => {
+      const sourceTabId = bindings[entry.workspaceId]?.sourceTabId;
+      return sourceTabId === undefined ? entry : { ...entry, sourceTabId };
+    });
     // The supported predecessor kept this small catalogue in the current
     // browser session. Retain its workspace/storage IDs instead of rebuilding
     // duplicate books or loading their raw records during adoption.
     const legacy = (await sessionStorage.get(CATALOGUE))[CATALOGUE];
-    for (const entry of Array.isArray(legacy?.entries) ? legacy.entries : []) {
+    for (const { exporterTabId: _oldWindow, ...entry } of Array.isArray(legacy?.entries) ? legacy.entries : []) {
       if (!entries.some(previous => previous.workspaceId === entry.workspaceId || previous.storageId === entry.storageId)) entries.push(entry);
     }
     for (const { storageId, state } of await listLegacy()) {
@@ -49,10 +52,8 @@ export function createBookWorkspaces({ storage, sessionStorage = storage, listLe
   }
   const save = async entries => {
     const bindings = {};
-    const retained = entries.map(({ sourceTabId, exporterTabId, ...entry }) => {
-      if (sourceTabId !== undefined || exporterTabId !== undefined) bindings[entry.workspaceId] = {
-        ...(sourceTabId !== undefined ? { sourceTabId } : {}), ...(exporterTabId !== undefined ? { exporterTabId } : {}),
-      };
+    const retained = entries.map(({ sourceTabId, ...entry }) => {
+      if (sourceTabId !== undefined) bindings[entry.workspaceId] = { sourceTabId };
       return entry;
     });
     await sessionStorage.set({ [BINDINGS]: bindings });
@@ -95,7 +96,7 @@ export function createBookWorkspaces({ storage, sessionStorage = storage, listLe
       return clone(entry);
     });
   }
-  function update(workspaceId, { state, sourceTabId, exporterTabId, book } = {}) {
+  function update(workspaceId, { state, sourceTabId, book } = {}) {
     return queued(async () => {
       const entries = await load(), entry = entries.find(entry => entry.workspaceId === workspaceId);
       if (!entry) throw new Error('Сохранённая книга недоступна в локальном хранилище.');
@@ -105,7 +106,6 @@ export function createBookWorkspaces({ storage, sessionStorage = storage, listLe
       }
       if (state) { entry.status = state.collection?.status || 'ready'; entry.updatedAt = state.updatedAt || new Date().toISOString(); }
       if (sourceTabId !== undefined) entry.sourceTabId = sourceTabId;
-      if (exporterTabId !== undefined) entry.exporterTabId = exporterTabId;
       await save(entries); return clone(entry);
     });
   }

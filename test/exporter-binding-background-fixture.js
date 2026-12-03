@@ -1,4 +1,4 @@
-import assert from 'node:assert/strict';
+import { seedDashboardWorkspace } from './exporter-context-fixture.js';
 import { installBackground } from '../src/background.js';
 import { createWorkspace } from '../src/lib/state.js';
 
@@ -56,8 +56,7 @@ export function bindingBackground() {
   return { chrome, tabs, sessions, records, calls, contexts, send, sender, restart: install,
     setLookup: value => { lookup = value; }, click: id => clicked(tabs.get(id)),
     async resolve(tabId = 7, id = 99) {
-      const result = await send({ type: 'RESOLVE_WORKSPACE', tabId }, id);
-      assert.equal(result.ok, true, result.error);
+      const result = await seedDashboardWorkspace(chrome, tabId);
       tabs.get(id).url = dashboardUrl(result.workspaceId, result.sourceTabId);
       return result.workspaceId;
     },

@@ -27,7 +27,7 @@ const pngMimeUrl = `https://media.docstorio.com/files/Rules/${pngMimeId}`;
 const resolutionImageName = '883a1997-622d-447f-8910-0a7dd7ba2040.jpg';
 const resolutionSuffix = `/files/LessonExerciseImages/${resolutionImageName}`;
 const resolutionUrls = {
-  alias: `https://platform.desharschool.ru/lesson-editor/book/867169/lesson/101/section${resolutionSuffix}`,
+  alias: `https://progressme.ru/lesson-editor/book/867169/lesson/101/section${resolutionSuffix}`,
   fallback: `https://media-y.progressme.ru${resolutionSuffix}`,
   observed: `https://media-a.edvibe.com${resolutionSuffix}`,
   other: `https://media-b.edvibe.com${resolutionSuffix}`,
@@ -295,7 +295,7 @@ async function sendMessage(message) {
       return { ok: true, records: batch, nextOffset: message.offset + batch.length,
         total: records.length, revision: previewRevision };
     }
-    case "GET_SOURCE": return sourceAvailable ? { ok: true, source: { tabId: previewTabId, title: scenario === "switched" ? "Deshar School" : "Starter Pack — ProgressMe", url: currentNavigation().url } } : { ok: false, code: "source_closed", error: "Исходная вкладка закрыта." };
+    case "GET_SOURCE": return sourceAvailable ? { ok: true, source: { tabId: previewTabId, title: scenario === "switched" ? "White Label School" : "Starter Pack — ProgressMe", url: currentNavigation().url } } : { ok: false, code: "source_closed", error: "Исходная вкладка закрыта." };
     case "GET_NAVIGATION": return sourceDisconnected ? { ok: false, code: "source_disconnected", error: "Нет связи с книгой. Обновите вкладку книги и снова нажмите значок exporter." } : sourceAvailable ? { ok: true, navigation: clone(currentNavigation()) } : { ok: false, code: "source_closed", error: "Исходная вкладка закрыта." };
     case "RECONNECT_SOURCE": await delay(500); documentToken = crypto.randomUUID(); sourceDisconnected = false; notify(); return { ok: true };
     case "BEGIN_COLLECTION": collectionOwned = true; collectionId = crypto.randomUUID(); return { ok: true, collectionId };
@@ -486,15 +486,17 @@ window.__exporterPreview = {
   restoreSource() { sourceAvailable = true; position = { lesson: null, section: 0 }; notify(); },
 };
 
-const markup = await nativeFetch("/exporter.html", { cache: "no-store" }).then((response) => response.text());
+const dashboardFixture = new URL("./fixtures/legacy-dashboard/exporter.html", import.meta.url);
+const markup = await nativeFetch(dashboardFixture, { cache: "no-store" }).then((response) => response.text());
 const page = new DOMParser().parseFromString(markup, "text/html");
 document.title = `${page.title} · preview ${scenario}`;
 for (const link of page.head.querySelectorAll('link[rel="stylesheet"],link[rel="icon"]')) {
   const asset = document.importNode(link, true);
-  asset.href = `${link.getAttribute('href')}?preview=${Date.now()}`;
+  asset.href = new URL(`${link.getAttribute('href')}?preview=${Date.now()}`, dashboardFixture).href;
   document.head.append(asset);
 }
 document.body.replaceChildren(...[...page.body.childNodes].map((node) => document.importNode(node, true)));
+for (const image of document.querySelectorAll('img[src]')) image.src = new URL(image.getAttribute('src'), dashboardFixture).href;
 if (parameters.get("diagnostics") === "1") {
   const diagnostics = document.createElement("section");
   diagnostics.id = "preview-diagnostics";
@@ -508,8 +510,8 @@ if (parameters.get("diagnostics") === "1") {
   document.body.append(diagnostics);
   renderDiagnostics();
 }
-await import(`/src/ui/help.js?preview=${Date.now()}`);
-await import(`/src/ui/exporter.js?preview=${Date.now()}`);
+await import(new URL(`ui/help.js?preview=${Date.now()}`, dashboardFixture));
+await import(new URL(`ui/exporter.js?preview=${Date.now()}`, dashboardFixture));
 window.dispatchEvent(new Event("preview-mounted"));
 
 if (["collecting", "download"].includes(scenario)) {

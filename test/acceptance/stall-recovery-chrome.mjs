@@ -1,18 +1,20 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { setTimeout as wait } from 'node:timers/promises';
 import { fixtureBook, fixtureOrigin, fixtureHTML, fixtureJSON } from './collection-navigation-fixture.mjs';
 const output = path.resolve(process.argv[2] || '');
-assert.ok(output.startsWith('/private/tmp/') && process.argv.length === 3,
-  'Usage: node test/acceptance/stall-recovery-chrome.mjs /private/tmp/OUTPUT');
+const source = path.resolve(process.argv[3] || '');
+assert.ok(output.startsWith('/private/tmp/') && process.argv.length === 4,
+  'Usage: node test/acceptance/stall-recovery-chrome.mjs /private/tmp/OUTPUT LEGACY_EXTENSION_DIRECTORY');
+await access(path.join(source, 'exporter.html')).catch(() => {
+  throw new Error('This legacy Chrome scenario requires an unpacked extension with exporter.html. For current builds use inline-exporter-chrome.mjs.');
+});
 await mkdir(output, { mode: 0o700 });
 const temporary = await mkdtemp(path.join(tmpdir(), 'thedeshar-stall-recovery-'));
-const source = fileURLToPath(new URL('../..', import.meta.url));
 const report = { complete: false, cases: [], limitations: [
   'Shipping worker/dashboard/content scripts; synthetic HTTP and a fresh Chrome profile.',
   'Two document loads hang; clock offsets exercise the 30/60-second policy without long sleeps.',

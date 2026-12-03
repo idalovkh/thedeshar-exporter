@@ -6,7 +6,10 @@ import { withCollectionTransitions } from './collection-transition-fixture.js';
 
 const rootUrl = 'https://progressme.ru/cabinet/school/materials/book/1/content';
 const sectionUrl = id => `https://progressme.ru/lesson-editor/book/1/lesson/2/section/${id}`;
-function source({ state = { snapshots: [] }, failSection, changedBook = false, changedSections = false, durableAuthorData = true } = {}) {
+const homeworkTitle = 'Для домашней работы';
+const homeworkItem = { key: `1/2/homework/${encodeURIComponent(homeworkTitle)}/1`, title: homeworkTitle, kind: 'homework' };
+function source({ state = { snapshots: [] }, failSection, changedBook = false, changedSections = false,
+  hasHomework = false, durableAuthorData = true } = {}) {
   let position = 'book', generation = 1, sequence = 0;
   const calls = [], snapshots = new Map(state.snapshots.map(snapshot => [snapshot.url, snapshot]));
   const saved = [];
@@ -16,14 +19,20 @@ function source({ state = { snapshots: [] }, failSection, changedBook = false, c
       items: [{ key: 'lesson-2', title: changedBook ? 'Changed lesson' : 'Lesson', kind: 'lesson', sourceId: '2' }] }
       : { url: sectionUrl(position), kind: 'lesson', lessonId: '2', title: 'Lesson',
         sectionVisit: { token: `resume-visit-${generation}-${position}`, revision: 1, received: true, idleMs: 10000 },
-        items: ['3', '4', ...(changedSections ? ['6'] : ['5'])].map(id => ({ key: `section-${id}`, sourceId: id,
-          kind: 'section', title: `Section ${id}`, active: id === position })) }) });
+        items: [
+          ...['3', '4', changedSections ? '6' : '5'].map(id => ({ key: `section-${id}`, sourceId: id,
+            kind: 'section', title: `Section ${id}`, active: id === position })),
+          ...(hasHomework ? [{ ...homeworkItem, active: position === 'for-homework' }] : []),
+        ] }) });
   const request = withCollectionTransitions(async (type, payload = {}) => {
     calls.push({ type, ...structuredClone(payload) });
     if (type === 'BEGIN_COLLECTION') return { collectionId: 'resume-collection-000001' };
     if (type === 'GET_NAVIGATION' || type === 'PREPARE_BOOK') return { ok: true, navigation: navigation(), opened: 0 };
     if (type === 'NAVIGATE_SOURCE') { position = 'book'; generation++; return { ok: true }; }
-    if (type === 'OPEN_MATERIAL_ITEM') { position = payload.key === 'lesson-2' ? '3' : payload.key.slice(8); return { ok: true }; }
+    if (type === 'OPEN_MATERIAL_ITEM') {
+      position = payload.key === 'lesson-2' ? '3' : payload.key === homeworkItem.key ? 'for-homework' : payload.key.slice(8);
+      return { ok: true };
+    }
     if (type === 'TAKE_SNAPSHOT') {
       assert.equal(payload.expectedUrl, navigation().url);
       if (position === failSection) throw Error('Disk unavailable before snapshot commit');
@@ -75,6 +84,43 @@ test('changed book or lesson structure stops resume before replacing any saved s
     assert.deepEqual(app.snapshotState().snapshots, before);
     assert.equal(app.calls.some(call => call.type === 'CLEAR_CAPTURE'), false);
   }
+});
+
+test('a 1.2.0 checkpoint with the Russian homework key resumes without re-saving the confirmed page', async () => {
+  const capturedAt = '2026-11-16T10:00:00.000Z';
+  const confirmed = { url: sectionUrl('3'), capturedAt };
+  const state = {
+    collection: { rootUrl, status: 'cancelled', startedAt: capturedAt, resume: {
+      version: 1, rootUrl,
+      book: [{ key: 'lesson-2', title: 'Lesson', kind: 'lesson', sourceId: '2' }],
+      lessons: [{ lessonId: '2', key: 'lesson-2', sections: [
+        { key: 'section-3', title: 'Section 3', kind: 'section', sourceId: '3' },
+        { key: 'section-4', title: 'Section 4', kind: 'section', sourceId: '4' },
+        { key: 'section-5', title: 'Section 5', kind: 'section', sourceId: '5' },
+        homeworkItem,
+      ] }],
+      confirmed: [{ ...confirmed, key: 'section-3', lessonId: '2' }],
+    } },
+    snapshots: [{ url: rootUrl, capturedAt }, confirmed],
+  };
+  const app = source({ state, hasHomework: true });
+  const report = await collect(app, { mode: 'resume', resumeState: state });
+  assert.equal(report.status, 'finished', JSON.stringify(report.failed));
+  assert.deepEqual(app.saved.map(page => page.url), ['4', '5', 'for-homework'].map(sectionUrl));
+  assert.deepEqual(app.snapshotState().snapshots.find(page => page.url === confirmed.url), confirmed);
+  assert.ok(!app.calls.some(call => call.type === 'CLEAR_CAPTURE'));
+});
+
+test('homework omitted from an older checkpoint triggers a structure change and retains its snapshots', async () => {
+  const state = await interrupted();
+  const before = structuredClone(state.snapshots);
+  const app = source({ state, hasHomework: true });
+  const report = await collect(app, { mode: 'resume', resumeState: state });
+  assert.equal(report.status, 'failed');
+  assert.equal(report.diagnostics.failure.reason, 'resume_structure_changed');
+  assert.deepEqual(app.snapshotState().snapshots, before);
+  assert.equal(app.saved.length, 0);
+  assert.ok(!app.calls.some(call => call.type === 'CLEAR_CAPTURE'));
 });
 
 test('a snapshot without persisted authored-data confirmation never creates a resumable checkpoint', async () => {

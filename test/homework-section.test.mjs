@@ -9,7 +9,7 @@ const alias = (id, receivedAt = '2026-11-15T10:00:00.000Z', pageUrl = url) => ({
     Value: { Id: 2, Book: { Id: 1 }, Sections: [], HomeworkSection: { Id: id } } } });
 
 test('only metadata for the same origin, book and lesson establishes the homework alias', () => {
-  for (const pageUrl of [url.replace('progressme.ru', 'platform.desharschool.ru'), url.replace('/book/1', '/book/9'), url.replace('/lesson/2', '/lesson/9')]) {
+  for (const pageUrl of [url.replace('progressme.ru', 'school-one.example'), url.replace('/book/1', '/book/9'), url.replace('/lesson/2', '/lesson/9')]) {
     assert.equal(homeworkSectionId([alias(4, undefined, pageUrl)], url), null);
   }
   for (const change of [value => { value.Id = 9; }, value => { value.Book.Id = 9; }, value => { value.HomeworkSection.Id = -1; }]) {

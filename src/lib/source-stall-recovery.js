@@ -22,7 +22,7 @@ export function createSourceStallRecovery({ chrome, now, canonicalUrl, bookKey, 
     const confirmedLesson = intent.target?.kind === 'lesson' && /^[1-9]\d*$/.test(intent.target.sourceId || '')
       ? `${new URL(intent.sourceUrl).origin}/lesson-editor/book/${new URL(intent.sourceUrl).pathname.match(/\/book\/(\d+)/)?.[1]}/lesson/${intent.target.sourceId}` : null;
     const target = intent.observedUrl || intent.targetUrl || (targetMatches(intent, url) ? url : confirmedLesson);
-    if (!target || !targetMatches(intent, target)) throw fail('source_unavailable');
+    if (!target || !targetMatches(intent, target)) throw Object.assign(fail('source_unavailable'), { stopCause: 'target_unconfirmed' });
     if (url !== intent.attemptSourceUrl && !targetMatches(intent, url)) throw fail('source_changed');
     check();
     return { ...intent, recoveryUrl: target, recoverySourceUrl: url, recoveryDocumentId: frame.documentId };
@@ -42,7 +42,7 @@ export function createSourceStallRecovery({ chrome, now, canonicalUrl, bookKey, 
     });
     try { await chrome.tabs.update(intent.tabId, { url: intent.recoveryUrl }); }
     catch (error) { throw Object.assign(error, { code: 'source_unavailable' }); }
-    return { ok: true, transition: descriptor(next), reloaded: true, recovery: 'reload', previousDocumentToken: intent.sourceDocumentToken };
+    return { ok: true, transition: descriptor(next), reloaded: true, recovery: 'reload', recoveryUrl: intent.recoveryUrl, previousDocumentToken: intent.sourceDocumentToken };
   }
   return { inspect, reload };
 }

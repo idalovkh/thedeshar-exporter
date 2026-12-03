@@ -1,7 +1,7 @@
 {
   "name": "exporter",
   "private": true,
-  "version": "1.0.3",
+  "version": "1.2.7",
   "type": "module",
   "description": "Standalone Manifest V3 material export extension",
   "scripts": {

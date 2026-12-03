@@ -1,20 +1,23 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { exportFileProblems } from '../src/lib/export-file-problems.js';
-import { createProblemReporter } from '../src/ui/problem-report.js';
+import { createProblemReporter } from './fixtures/legacy-dashboard/ui/problem-report.js';
 
 const missing = index => ({ url: `https://cdn.example.org/${index}.png`, status: 'failed', error: 'Файл недоступен.' });
 
-test('three terminal missing files cannot be approved even when most files succeeded', () => {
+test('verified files can be archived with three terminal omissions recorded', () => {
   const files = Array.from({ length: 100 }, (_, index) => index < 3 ? missing(index) : {
     url: `https://cdn.example.org/${index}.png`, status: 'downloaded', data: new Blob(['verified']),
   });
-  assert.throws(() => exportFileProblems(files), { code: 'incomplete_export' });
+  assert.deepEqual(exportFileProblems(files), files.slice(0, 3));
 });
 
-test('at most two missing files remain available for the existing explicit consent', () => {
+test('an unprocessed file or unverified download cannot be omitted as a terminal failure', () => {
   const files = [missing(1), missing(2)];
   assert.deepEqual(exportFileProblems(files), files);
+  for (const status of ['pending', 'downloaded']) {
+    assert.throws(() => exportFileProblems([...files, { ...missing(3), status }]), { code: 'incomplete_export' });
+  }
 });
 
 test('a finished export with missing files keeps its diagnostic report available', async () => {

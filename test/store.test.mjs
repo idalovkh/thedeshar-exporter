@@ -230,7 +230,7 @@ test('a guarded reset validates the stored book atomically from small metadata b
   await warm.updateWorkspace(7, state => ({ ...state, book: oldBook, collection: { ...activeBook, status: 'finished' },
     captures: [{ id: 'retained-book-B' }], exportRevision: 10 }));
   const cold = createWorkspaceStore(options);
-  for (const book of [oldBook, { ...activeBook, rootUrl: activeBook.rootUrl.replace('progressme.ru', 'platform.desharschool.ru') }]) {
+  for (const book of [oldBook, { ...activeBook, rootUrl: activeBook.rootUrl.replace('progressme.ru', 'school-one.example') }]) {
     indexedDB.operations.length = 0;
     await assert.rejects(cold.resetWorkspace(7, { book, requireStoredBook: true }), error => error.code === 'book_mismatch');
     assert.deepEqual(indexedDB.operations.map(({ type, store }) => `${type}:${store}`), ['get:workspace-metadata']);

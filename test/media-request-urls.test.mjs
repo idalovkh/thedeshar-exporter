@@ -4,7 +4,7 @@ import { buildMediaRequestUrls } from '../src/lib/media-request-urls.js';
 
 const image = '883a1997-622d-447f-8910-0a7dd7ba2040.jpg';
 const imagePath = `/files/LessonExerciseImages/${image}`;
-const page = 'https://platform.desharschool.ru/lesson-editor/book/857133/lesson/13598158/section';
+const page = 'https://progressme.ru/lesson-editor/book/857133/lesson/13598158/section';
 const alias = `${page}${imagePath}`;
 const canonical = `https://media-y.progressme.ru${imagePath}`;
 
@@ -16,15 +16,13 @@ test('the confirmed legacy image path resolves to the CDN without changing its s
   assert.deepEqual(assets, original);
 });
 
-test('both source sites accept root and editor section aliases, including homework and unextended UUIDs', () => {
-  for (const origin of ['https://progressme.ru', 'https://platform.desharschool.ru']) {
-    for (const prefix of ['', '/lesson-editor/book/1/lesson/2/section', '/lesson-editor/book/1/lesson/2/section/3',
-      '/lesson-editor/book/1/lesson/2/section/for-homework']) {
-      for (const filename of [image, image.replace('.jpg', ''), image.replace('.jpg', '.webp')]) {
-        const path = `/files/LessonExerciseImages/${filename}`;
-        const source = `${origin}${prefix}${path}`;
-        assert.deepEqual(buildMediaRequestUrls([{ url: source }]).get(source), { url: `https://media-y.progressme.ru${path}` });
-      }
+test('ProgressMe accepts root and editor section aliases, including homework and unextended UUIDs', () => {
+  for (const prefix of ['', '/lesson-editor/book/1/lesson/2/section', '/lesson-editor/book/1/lesson/2/section/3',
+    '/lesson-editor/book/1/lesson/2/section/for-homework']) {
+    for (const filename of [image, image.replace('.jpg', ''), image.replace('.jpg', '.webp')]) {
+      const path = `/files/LessonExerciseImages/${filename}`;
+      const source = `https://progressme.ru${prefix}${path}`;
+      assert.deepEqual(buildMediaRequestUrls([{ url: source }]).get(source), { url: `https://media-y.progressme.ru${path}` });
     }
   }
 });
@@ -117,7 +115,7 @@ test('unsafe observed addresses cannot become requests or make a source alias am
 test('lookalike and unrelated origins, credentials, protocols and nonstandard ports are not source aliases', () => {
   for (const source of [
     `https://progressme.ru.evil.example.org${imagePath}`, `https://other.progressme.ru${imagePath}`,
-    `https://platform.desharschool.ru.example.org${imagePath}`, `https://cdn.example.org${imagePath}`,
+    `https://school-one.example${imagePath}`, `https://cdn.example.org${imagePath}`,
     `https://user:password@progressme.ru${imagePath}`, `https://progressme.ru:8443${imagePath}`,
     `http://progressme.ru${imagePath}`, `https://127.0.0.1${imagePath}`, `https://progressme.ru.${imagePath}`,
   ]) assert.deepEqual(buildMediaRequestUrls([{ url: source }]).get(source), { url: source });

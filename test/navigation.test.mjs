@@ -96,12 +96,12 @@ function environment(url, nodes, sourceOrigin) {
   document.readyState = 'complete';
   const location = new URL(url);
   const context = vm.createContext({ document, location, URL, getComputedStyle: node => node.style,
-    __thedesharExporterSourceOrigin: sourceOrigin });
+    __materialExporterSourceOrigin: sourceOrigin });
   vm.runInContext(source, context);
-  return { document, location, api: context.__thedesharNavigation };
+  return { document, location, api: context.__materialExporterNavigation };
 }
 
-function lesson({ url = lessonUrl, empty = false, header = true, sections = ['First section', 'Second section'] } = {}) {
+function lesson({ url = lessonUrl, sourceOrigin, empty = false, header = true, sections = ['First section', 'Second section'] } = {}) {
   const rendered = element('div', {
     classes: empty ? 'lesson-viewer-plug_text' : 'exercises-list',
     text: empty ? 'В этом разделе еще нет упражнений.' : 'Exercise 1. Fill the gaps.',
@@ -111,7 +111,7 @@ function lesson({ url = lessonUrl, empty = false, header = true, sections = ['Fi
   const items = sections.map((text, index) => element('div', { classes: `sections-list_item${index === 0 ? ' current' : ''}`, text }));
   const sectionList = element('div', { classes: 'sections-list', children: items });
   const homework = element('div', { classes: 'lesson-viewer-section-right_additional', text: 'Для домашней работы' });
-  return { ...environment(url, [main, ...(header ? [title] : []), sectionList, homework]), main, title, sections: items, sectionList, homework };
+  return { ...environment(url, [main, ...(header ? [title] : []), sectionList, homework], sourceOrigin), main, title, sections: items, sectionList, homework };
 }
 
 test('book adapter reads real lesson cards and only opens the recognized lesson button', () => {
@@ -127,7 +127,10 @@ test('book adapter reads real lesson cards and only opens the recognized lesson 
   assert.equal(Object.hasOwn(state, 'exerciseState'), false);
   assert.deepEqual({ ...state.bookState }, { visibleLessons: 2 });
   assert.deepEqual(Array.from(state.items, item => item.title), ['Lesson 1: Hello', 'Lesson 2: Food']);
-  assert.equal(api.open({ expectedUrl: state.url, key: state.items[1].key }).ok, true);
+  const opened = api.open({ expectedUrl: state.url, key: state.items[1].key });
+  assert.equal(opened.ok, true);
+  assert.equal(opened.clicked, true);
+  assert.equal(opened.itemIndex, 2);
   assert.equal(second.open.clicks, 1);
   assert.equal(first.open.clicks + first.edit.clicks + first.start.clicks + second.edit.clicks + second.start.clicks, 0);
   assert.match(state.warnings.join(' '), /только загруженные/);
@@ -147,6 +150,8 @@ test('book preparation expands every known closed group and never clicks its add
   const prepared = api.prepare({ expectedUrl: bookUrl });
   assert.equal(prepared.ok, true);
   assert.equal(prepared.opened, 2);
+  assert.deepEqual({ ...before.groupState }, { total: 2, closed: 2 });
+  assert.deepEqual({ ...prepared.navigation.groupState }, { total: 2, closed: 0 });
   assert.equal(prepared.navigation.ready, true);
   assert.deepEqual({ ...prepared.navigation.bookState }, { visibleLessons: 2, expectedLessons: 2 });
   assert.deepEqual(Array.from(prepared.navigation.items, item => item.title), ['First lesson', 'Second lesson']);
@@ -215,7 +220,7 @@ test('expanded groups require matching inventory even when their lesson cards ar
 test('book preparation refuses a changed URL without clicking group headers', () => {
   const item = group({ cards: [card('Lesson')] });
   const { api } = groupedBook([item]);
-  for (const expectedUrl of [bookUrl.replace('867169', '2'), bookUrl.replace('progressme.ru', 'platform.desharschool.ru'),
+  for (const expectedUrl of [bookUrl.replace('867169', '2'), bookUrl.replace('progressme.ru', 'school-one.example'),
     bookUrl.replace('https:', 'http:'), `${bookUrl}/delete`, lessonUrl, 'javascript:alert(1)']) {
     assert.equal(api.prepare({ expectedUrl }).ok, false, expectedUrl);
   }
@@ -271,6 +276,87 @@ test('a changed desktop label or mobile icon can use a confirmed lesson identity
   assert.equal(desktop.edit.clicks + mobile.edit.clicks, 0);
 });
 
+test('a known English action opens a legacy lesson card without an ID', () => {
+  const russian = card('Legacy lesson');
+  const english = card('Legacy lesson', { text: 'Open lesson' });
+  english.node.innerText = 'Legacy lesson\nOpen lesson\nStart lesson';
+  const original = environment(bookUrl, [russian.node]).api.inspect().items[0];
+  const { api } = environment(bookUrl, [english.node]);
+  const state = api.inspect();
+  assert.equal(state.ready, true);
+  assert.equal(state.items[0].key, original.key);
+  assert.equal(state.items[0].sourceId, undefined);
+  assert.equal(api.open({ expectedUrl: state.url, key: state.items[0].key }).ok, true);
+  assert.equal(english.open.clicks, 1);
+  assert.equal(english.edit.clicks + english.start.clicks, 0);
+});
+
+test('a book with mixed English buttons opens legacy units under the existing title keys', () => {
+  const original = card('Additional exercises');
+  const savedKey = environment(bookUrl, [original.node]).api.inspect().items[0].key;
+  const lesson = card('Main lesson', { text: 'Open lesson' });
+  lesson.node.innerText = 'Main lesson\nOpen lesson';
+  const caption = 'OPEN\u00a0A  UNIT';
+  const unit = card('Additional exercises', { text: caption });
+  unit.node.innerText = `Additional exercises\n${caption}\nStart lesson`;
+  const { api } = environment(bookUrl, [lesson.node, unit.node]);
+  const state = api.inspect();
+  assert.equal(state.ready, true);
+  assert.deepEqual(Array.from(state.items, item => item.title), ['Main lesson', 'Additional exercises']);
+  assert.equal(state.items[1].key, savedKey);
+  assert.equal(state.items[1].sourceId, undefined);
+  assert.equal(api.open({ expectedUrl: state.url, key: savedKey }).ok, true);
+  assert.equal(unit.open.clicks, 1);
+  assert.equal(lesson.open.clicks + unit.edit.clicks + unit.start.clicks, 0);
+});
+
+test('Open a unit still requires a valid destination and an exact caption without an ID', () => {
+  const foreign = card('Other book', { text: 'Open a unit', attributes: { href: '/lesson-editor/book/987654/lesson/101/section' } });
+  const unrecognized = card('Unknown action', { text: 'Open a unit preview' });
+  for (const [item, cause] of [[foreign, 'identity'], [unrecognized, 'label']]) {
+    const { api } = environment(bookUrl, [item.node]);
+    assert.equal(api.inspect().lessonButton.cause, cause);
+    assert.equal(api.open({ expectedUrl: bookUrl, key: 'lesson' }).ok, false);
+    assert.equal(item.open.clicks, 0);
+  }
+});
+
+test('a known action cannot override the wrong destination on a button or its wrapping link', () => {
+  const otherBook = card('Other book', { attributes: {
+    href: '/lesson-editor/book/987654/lesson/101/section', 'data-lesson-id': '101',
+  } });
+  const otherSite = card('Other site', { text: 'Open lesson', attributes: { 'data-lesson-id': '101' } });
+  const anchor = element('a', { attributes: { href: 'https://other.example/lesson-editor/book/867169/lesson/101/section' },
+    children: [otherSite.open] });
+  otherSite.node.children[0] = anchor;
+  anchor.parentElement = otherSite.node;
+  const outside = card('Unowned link', { text: 'Custom action' });
+  const cardWrapper = element('a', { attributes: { href: '/lesson-editor/book/867169/lesson/101/section' }, children: [outside.node] });
+  for (const item of [otherBook, otherSite]) {
+    const { api } = environment(bookUrl, [item.node]);
+    const state = api.inspect();
+    assert.equal(state.blockedReasonCode, 'lesson_button');
+    assert.equal(state.lessonButton.cause, 'identity');
+    assert.equal(api.open({ expectedUrl: bookUrl, key: 'lesson' }).ok, false);
+    assert.equal(item.open.clicks, 0);
+  }
+  const outsideState = environment(bookUrl, [cardWrapper]).api.inspect();
+  assert.equal(outsideState.lessonButton.cause, 'identity');
+  assert.equal(outside.open.clicks, 0);
+  assert.equal(anchor.clicks, 0);
+});
+
+test('a relative lesson link is verified against the same base URL as the browser', () => {
+  const item = card('Lesson', { text: 'Open lesson', attributes: { href: '/lesson-editor/book/867169/lesson/101/section' } });
+  item.node.innerText = 'Lesson\nOpen lesson';
+  const { api, document } = environment(bookUrl, [item.node]);
+  document.baseURI = 'https://other.example/';
+  const state = api.inspect();
+  assert.equal(state.blockedReasonCode, 'lesson_button');
+  assert.equal(state.lessonButton.cause, 'identity');
+  assert.equal(item.open.clicks, 0);
+});
+
 test('fallback buttons still refuse conflicting identities, secondary actions and replaced controls', () => {
   const conflicting = card('Conflicting IDs', { text: 'Open lesson', attributes: { 'data-lesson-id': '101' } });
   conflicting.node.attributes['data-lesson-id'] = '202';
@@ -284,7 +370,7 @@ test('fallback buttons still refuse conflicting identities, secondary actions an
   const link = element('a', { attributes: { href: '/lesson-editor/book/867169/lesson/202/section' } });
   link.parentElement = conflictingLink.node;
   conflictingLink.node.children.push(link);
-  for (const [item, cause] of [[conflicting, 'identity'], [edited, 'label'], [deleted, 'icon'], [foreign, 'label'], [conflictingLink, 'identity']]) {
+  for (const [item, cause] of [[conflicting, 'identity'], [edited, 'label'], [deleted, 'icon'], [foreign, 'identity'], [conflictingLink, 'identity']]) {
     const { api } = environment(bookUrl, [item.node]);
     const state = api.inspect();
     assert.equal(state.blocked, true);
@@ -396,7 +482,7 @@ test('opening rejects wrong origin, path, credentials and unrelated routes', () 
   const item = card('Lesson');
   const { api, location } = environment(bookUrl, [item.node]);
   const state = api.inspect();
-  for (const expectedUrl of [bookUrl.replace('867169', '2'), bookUrl.replace('progressme.ru', 'platform.desharschool.ru'), bookUrl.replace('progressme.ru', 'evil.progressme.ru'), bookUrl.replace('https:', 'http:'), bookUrl.replace('https://', 'https://name:password@'), `${bookUrl}/delete`, 'javascript:alert(1)']) {
+  for (const expectedUrl of [bookUrl.replace('867169', '2'), bookUrl.replace('progressme.ru', 'school-one.example'), bookUrl.replace('progressme.ru', 'evil.progressme.ru'), bookUrl.replace('https:', 'http:'), bookUrl.replace('https://', 'https://name:password@'), `${bookUrl}/delete`, 'javascript:alert(1)']) {
     assert.equal(api.open({ key: state.items[0].key, expectedUrl }).ok, false, expectedUrl);
   }
   location.pathname = '/cabinet/school/students';
@@ -405,8 +491,8 @@ test('opening rejects wrong origin, path, credentials and unrelated routes', () 
   assert.equal(item.open.clicks, 0);
 });
 
-test('only the two exact supported HTTPS origins can expose navigation', () => {
-  for (const origin of ['https://progressme.ru', 'https://platform.desharschool.ru']) assert.equal(environment(bookUrl.replace('https://progressme.ru', origin), [card('Lesson').node]).api.inspect().ready, true);
+test('only the exact ProgressMe HTTPS origin exposes navigation by default', () => {
+  assert.equal(environment(bookUrl, [card('Lesson').node]).api.inspect().ready, true);
   for (const origin of ['https://other.progressme.ru', 'https://progressme.ru.evil.example', 'http://progressme.ru', 'https://progressme.ru:8443']) assert.equal(environment(bookUrl.replace('https://progressme.ru', origin), [card('Lesson').node]).api.inspect().kind, 'unsupported');
 });
 
@@ -487,8 +573,8 @@ test('sections and homework are associated with their current lesson', () => {
 });
 
 test('source icon glyphs do not hide homework or change its navigation identity', () => {
-  for (const host of ['progressme.ru', 'platform.desharschool.ru']) {
-    const env = lesson({ url: lessonUrl.replace('progressme.ru', host) });
+  for (const host of ['progressme.ru', 'school-one.example']) {
+    const env = lesson({ url: lessonUrl.replace('progressme.ru', host), sourceOrigin: `https://${host}` });
     const original = env.api.inspect().items.find(item => item.kind === 'homework');
     const label = element('span', { text: 'Для\u00a0домашней работы' });
     const icon = element('i', { text: '\ue97d' });
@@ -619,6 +705,7 @@ test('disabled controls and malformed lesson cards stop traversal', () => {
 test('active search filters, pagination, infinite scroll and load more stop traversal', () => {
   for (const blocker of [
     element('input', { attributes: { placeholder: 'Найти урок' }, value: 'One lesson' }),
+    element('input', { attributes: { placeholder: 'Search' }, value: 'One lesson' }),
     element('input', { attributes: { type: 'search' }, value: 'One lesson' }),
     element('div', { classes: 'pagination' }),
     element('div', { attributes: { 'infinite-scroll': '' } }),
@@ -683,6 +770,88 @@ test('an explicit empty lesson or homework can be ready but a bare layout cannot
   empty.document.readyState = 'loading';
   assert.equal(empty.api.inspect().ready, false);
   assert.equal(environment(bookUrl, []).api.inspect().ready, false);
+});
+
+test('legacy English homework controls are collected and marked active by the route', () => {
+  for (const label of ['For homework', 'Exercises for homework']) {
+    const env = lesson();
+    env.homework.innerText = `\ue000 ${label}`;
+    const state = env.api.inspect();
+    const homework = state.items.find(item => item.kind === 'homework');
+    assert.equal(homework?.title, label);
+    assert.equal(homework.active, false);
+    assert.equal(env.api.open({ expectedUrl: state.url, key: homework.key }).ok, true);
+    assert.equal(env.homework.clicks, 1);
+    env.location.pathname = env.location.pathname.replace(/section\/\d+$/, 'section/for-homework');
+    const active = env.api.inspect().items.filter(item => item.active);
+    assert.deepEqual(Array.from(active, item => item.key), [homework.key]);
+  }
+});
+
+test('a verified homework link supplies identity independently of its label', () => {
+  const env = lesson();
+  const original = env.api.inspect().items.find(item => item.kind === 'homework');
+  const href = new URL(lessonUrl).pathname.replace(/section\/\d+$/, 'section/for-homework');
+  const link = element('a', { text: env.homework.innerText, attributes: { href } });
+  link.parentElement = env.homework;
+  env.homework.children.push(link);
+  const state = env.api.inspect();
+  const anchored = state.items.find(item => item.kind === 'homework');
+  assert.deepEqual(anchored, original);
+  env.homework.innerText = link.innerText = 'Für Hausaufgaben';
+  const localized = env.api.inspect().items.find(item => item.kind === 'homework');
+  assert.equal(localized?.title, 'Für Hausaufgaben');
+  assert.equal(env.api.open({ expectedUrl: state.url, key: localized.key }).ok, true);
+  assert.equal(link.clicks, 1);
+  assert.equal(env.homework.clicks, 0);
+});
+
+test('a homework label cannot authorize a wrong or ambiguous explicit destination', () => {
+  for (const href of [
+    lessonUrl,
+    lessonUrl.replace(/lesson\/\d+\/section\/\d+$/, 'lesson/13/section/for-homework'),
+    lessonUrl.replace(/867169\//, '987654/').replace(/section\/\d+$/, 'section/for-homework'),
+    lessonUrl.replace('progressme.ru', 'other.example').replace(/section\/\d+$/, 'section/for-homework'),
+  ]) {
+    const env = lesson();
+    env.homework.attributes.href = href;
+    const state = env.api.inspect();
+    assert.equal(state.blockedReasonCode, 'invalid_item');
+    assert.equal(env.api.open({ expectedUrl: state.url, key: 'homework' }).ok, false);
+    assert.equal(env.homework.clicks, 0);
+  }
+  const env = lesson();
+  const duplicate = element('button', { classes: 'lesson-viewer-section-right_additional', text: 'Для домашней работы' });
+  duplicate.parentElement = env.document;
+  env.document.children.push(duplicate);
+  assert.equal(env.api.inspect().blockedReasonCode, 'invalid_item');
+  assert.equal(env.homework.clicks + duplicate.clicks, 0);
+});
+
+test('homework links cannot escape the source tab through base URL, target or download', () => {
+  const href = new URL(lessonUrl).pathname.replace(/section\/\d+$/, 'section/for-homework');
+  const scenarios = [
+    { baseURI: 'https://other.example/' },
+    { attributes: { target: '_blank' } },
+    { attributes: { download: '' } },
+    { baseTarget: '_blank' },
+  ];
+  for (const { baseURI, attributes, baseTarget } of scenarios) {
+    const env = lesson();
+    env.document.baseURI = baseURI;
+    const link = element('a', { text: env.homework.innerText, attributes: { href, ...attributes } });
+    link.parentElement = env.homework;
+    env.homework.children.push(link);
+    if (baseTarget) {
+      const base = element('base', { attributes: { target: baseTarget } });
+      base.parentElement = env.document;
+      env.document.children.push(base);
+    }
+    const state = env.api.inspect();
+    assert.equal(state.blockedReasonCode, 'invalid_item');
+    assert.equal(env.api.open({ expectedUrl: state.url, key: 'homework' }).ok, false);
+    assert.equal(link.clicks + env.homework.clicks, 0);
+  }
 });
 
 test('a visible exercise loader blocks traversal even while an old list is still present', () => {

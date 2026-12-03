@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createProblemReporter } from '../src/ui/problem-report.js';
+import { createProblemReporter } from './fixtures/legacy-dashboard/ui/problem-report.js';
 import { projectProblemEvent } from '../src/lib/problem-report.js';
-import { collectionLoadingDetail } from '../src/ui/source-status-view.js';
+import { collectionLoadingDetail } from './fixtures/legacy-dashboard/ui/source-status-view.js';
 
 test('recovery diagnostics retain the method/budget without admitting arbitrary request data', () => {
   const event = projectProblemEvent({ at: '2026-11-17T00:00:00.000Z', stage: 'replace_source', status: 'retrying',

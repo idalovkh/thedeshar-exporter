@@ -1,3 +1,5 @@
+import { createBookWorkspaces } from '../src/lib/book-workspaces.js';
+
 /** Model Chrome's live extension documents independently of cached MessageSender URLs. */
 export function createExporterContextFixture(chrome) {
   const documents = new Map();
@@ -26,4 +28,9 @@ export function createExporterContextFixture(chrome) {
     if (!Number.isInteger(sender?.tab?.id) || !sender.url?.startsWith('chrome-extension://')) return sender;
     return { frameId: 0, documentId: documentIdFor(sender.tab), ...sender };
   };
+}
+
+export async function seedDashboardWorkspace(chrome, tabId, listLegacy) {
+  const { url } = await chrome.tabs.get(tabId);
+  return createBookWorkspaces({ storage: chrome.storage.session, listLegacy }).resolve({ sourceTabId: tabId, url });
 }

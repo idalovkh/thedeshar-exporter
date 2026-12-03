@@ -1,4 +1,4 @@
-export const fixtureOrigin = 'https://platform.desharschool.ru';
+export const fixtureOrigin = 'https://progressme.ru';
 export const fixtureBook = `${fixtureOrigin}/cabinet/school/materials/book/71/content`;
 export const fixtureSection = `${fixtureOrigin}/lesson-editor/book/71/lesson/8/section/9`;
 

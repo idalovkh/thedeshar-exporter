@@ -13,32 +13,33 @@ import { navigationBlockMessage } from './navigation-block-reasons.js';
 
 // The dashboard drives a bounded, read-only tour using the source's own navigation.
 // Every checkpoint is persisted; closing the dashboard leaves an unfinished report.
-export async function collectBook({ request, signal, reset = false, mode = 'new', resumeState = null, extensionVersion, onProgress = () => {}, onDiagnostic = () => {}, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), now = () => performance.now(), pollMs = 700, attempts, fastPollMs = 250, quietMs = 500, pendingGraceMs = 5000, maxPages = Infinity,
+export async function collectBook({ request, signal, reset = false, mode = 'new', runId, resumeState = null, extensionVersion, onProgress = () => {}, onDiagnostic = () => {}, wait = ms => new Promise(resolve => setTimeout(resolve, ms)), now = () => performance.now(), pollMs = 700, attempts, fastPollMs = 250, quietMs = 500, pendingGraceMs = 5000, maxPages = Infinity,
   transitionTimeoutMs = TRANSITION_TIMEOUT_MS, retryAfterMs = attempts === undefined ? TRANSITION_RETRY_AFTER_MS : attempts * pollMs,
   retryDelaysMs = TRANSITION_RETRY_DELAYS_MS }) {
   const diagnostics = createCollectionDiagnostics(extensionVersion);
-  const report = { status: 'running', rootUrl: '', title: '', startedAt: new Date().toISOString(), expected: [], visited: [], failed: [], items: [], warnings: [], diagnostics };
+  const report = { ...(runId ? { runId } : {}), status: 'running', rootUrl: '', title: '', startedAt: new Date().toISOString(), expected: [], visited: [], failed: [], items: [], warnings: [], diagnostics };
   const titleOf = value => typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 500) : '';
   let lastUrl = '';
   let lastSavedUrl = '';
   let target = {};
   let step;
-  let resume;
+  let resume, navigationAction;
   const elapsed = () => Math.max(0, Math.round(now() - step.startedAt));
   const log = (status, details = {}) => {
     appendCollectionDiagnostic(diagnostics, {
       at: new Date().toISOString(), stage: step.stage, status, attempt: step.attempt, elapsedMs: elapsed(),
-      url: lastUrl, lastSavedUrl, ...details,
+      url: lastUrl, lastSavedUrl, navigationAction, ...details,
     });
     try { onDiagnostic(structuredClone(diagnostics.events.at(-1))); }
     catch { /* A diagnostic consumer must not interrupt the collection. */ }
   };
   const startStage = (stage, attempt) => {
+    if (['book', 'open_lesson', 'open_section', 'save_page', 'finish'].includes(stage) && (!attempt || attempt === 1)) navigationAction = undefined;
     step = { stage, attempt, startedAt: now() };
     log('started');
   };
   function recordFailure(reason, url = lastUrl, status = 'failed', logged = false, details = {}) {
-    recordCollectionFailure(diagnostics, { ...target, stage: step.stage, reason, url, lastSavedUrl, elapsedMs: elapsed(), ...details });
+    recordCollectionFailure(diagnostics, { ...target, navigationAction, stage: step.stage, reason, url, lastSavedUrl, elapsedMs: elapsed(), ...details });
     if (!logged) log(status, { reason, url, ...details });
   }
   startStage('book');
@@ -65,11 +66,27 @@ export async function collectBook({ request, signal, reset = false, mode = 'new'
     }
     return response;
   };
-  const beginTransition = async (type, payload) => {
+  const beginTransition = async (type, payload, targetInfo = {}) => {
     lastPageObservation = undefined;
+    delete diagnostics.firstFailure;
+    navigationAction = undefined;
     transition = createCollectionTransition({ request, now, wait, signal, timeoutMs: transitionTimeoutMs,
+      onRecovery(command, outcome, result = {}) {
+        if (outcome === 'requested' && result.trigger && !diagnostics.firstFailure) {
+          log('failed', { ...lastPageObservation, reason: result.trigger, attempt: transition.attempt(),
+            navigation: transition.lastStatus()?.navigation });
+        }
+        log('retrying', { navigationAction: { command, outcome, commandId: navigationAction?.commandId,
+          transitionId: transition.id(), targetUrl: result.recoveryUrl },
+          navigation: transition.lastStatus()?.navigation, stopCause: result.stopCause || (outcome === 'skipped' ? result.reason : undefined),
+          reason: outcome === 'rejected' ? result.reason : undefined });
+      },
       attemptTimeoutMs: retryAfterMs, retryDelaysMs });
-    return startCollectionNavigation({ transition, request, type, payload, pollMs });
+    return startCollectionNavigation({ transition, request, type, payload, pollMs, onAction(action) {
+      navigationAction = { sourceUrl: payload.expectedUrl, targetUrl: payload.url,
+        ...targetInfo, ...action };
+      log('waiting');
+    } });
   };
   const checkpoint = async () => { await request('SAVE_COLLECTION', { collection: structuredClone(report) }); onProgress(structuredClone(report)); };
   const partialWarning = 'Обход охватывает только загруженные элементы страницы; отсутствие других уроков и разделов не подтверждается.';
@@ -99,7 +116,7 @@ export async function collectBook({ request, signal, reset = false, mode = 'new'
   const activeSection = nav => nav?.items?.find(item => item.active && (item.kind === 'section' || item.kind === 'homework'));
   const sectionIdFor = url => url.match(/\/section\/(\d+|for-homework)\/?$/)?.[1];
   const observation = nav => ({ exerciseState: nav?.exerciseState, network: networkOf(nav), lessonId: nav?.lessonId, sectionId: sectionIdFor(nav?.url || ''),
-    readinessReason: nav?.readinessReason, ...(nav?.kind === 'book' ? { bookState: nav.bookState } : {}),
+    readinessReason: nav?.readinessReason, groupState: nav?.groupState, capturePipeline: nav?.capturePipeline, ...(nav?.kind === 'book' ? { bookState: nav.bookState } : {}),
     ...(nav?.kind === 'lesson' ? { authorData: nav.sectionVisit?.received ? 'received' : nav.sectionVisit?.reason === 'incomplete' ? 'incomplete' : 'unobserved' } : {}) });
   const changedSource = 'Исходная вкладка изменилась. Обход остановлен.';
   const sectionListChanged = 'Список разделов изменился во время обхода. Повторите сбор урока.';
@@ -116,7 +133,7 @@ export async function collectBook({ request, signal, reset = false, mode = 'new'
     let lastNavigation;
     let lastFailureContext;
     let confirmedUrl = reloadUrl;
-    let observationKey;
+    let observationKey, preparationKey;
     let polls = 0;
     let documentLoaded = !previousDocumentToken;
     let visitToken = '';
@@ -131,8 +148,8 @@ export async function collectBook({ request, signal, reset = false, mode = 'new'
       check();
       if (transition.elapsed() >= retryAfterMs && slowNotifiedAttempt !== transition.attempt()) {
         slowNotifiedAttempt = transition.attempt();
-        log('waiting', { reason: 'source_loading', attempt: transition.attempt(), elapsedMs: Math.round(transition.elapsed()),
-          remainingMs: Math.floor(remaining()), expectedUrl: confirmedUrl || lastUrl, ...observation(lastNavigation) });
+        log('waiting', { reason: 'source_loading', attempt: transition.attempt(), transitionElapsedMs: Math.round(transition.elapsed()),
+          remainingMs: Math.floor(remaining()), expectedUrl: confirmedUrl || navigationAction?.targetUrl, ...observation(lastNavigation) });
       }
       let nav;
       let observedUrl = '';
@@ -164,6 +181,13 @@ export async function collectBook({ request, signal, reset = false, mode = 'new'
             // Returning to the contents closes ProgressMe's lazy lesson groups.
             // Expand them through their own controls before reading the inventory.
             const prepared = await transition.run(() => request('PREPARE_BOOK', { expectedUrl: nav.url, expectedDocumentToken: nav.documentToken, sourceTimeoutMs: Math.min(10_000, remaining()) }));
+            const key = JSON.stringify([prepared.opened, nav.groupState, prepared.navigation?.groupState]);
+            if (key !== preparationKey) {
+              log('waiting', { ...observation(prepared.navigation), navigationAction: {
+                command: 'PREPARE_BOOK', outcome: 'prepared', groupsClicked: prepared.opened, sourceUrl: nav.url,
+                commandId: navigationAction?.commandId, transitionId: transition.id() } });
+              preparationKey = key;
+            }
             nav = prepared.navigation;
             lastNavigation = nav;
             lastPageObservation = observation(nav);
@@ -246,7 +270,8 @@ export async function collectBook({ request, signal, reset = false, mode = 'new'
       const network = networkOf(nav);
       const matched = nav && matches(nav);
       const active = watchSection && matched && activeSection(nav);
-      const details = { polls, ...observation(nav) };
+      const details = { polls, matched: Boolean(matched), pageReady: nav?.ready, ...observation(nav) };
+      lastPageObservation = details;
       if (watchSection && matched && details.sectionId) {
         const visit = nav.sectionVisit;
         if (!visit || typeof visit.token !== 'string' || !/^[a-zA-Z0-9-]{16,100}$/.test(visit.token) ||
@@ -268,7 +293,7 @@ export async function collectBook({ request, signal, reset = false, mode = 'new'
         }
       }
       observed = matched ? nav : undefined;
-      const key = JSON.stringify([observedUrl, nav?.documentToken, Boolean(matched), nav?.ready, nav?.readinessReason, nav?.bookState, nav?.exerciseState, nav?.sectionVisit?.revision, nav?.sectionVisit?.received, network && network.pending > 0]);
+      const key = JSON.stringify([observedUrl, nav?.documentToken, Boolean(matched), nav?.ready, nav?.readinessReason, nav?.bookState, nav?.groupState, nav?.capturePipeline, nav?.exerciseState, nav?.sectionVisit?.revision, nav?.sectionVisit?.received, network && network.pending > 0]);
       if (key !== observationKey) log('waiting', details);
       observationKey = key;
       const authorReady = !watchSection || nav?.sectionVisit?.received === true;
@@ -286,6 +311,7 @@ export async function collectBook({ request, signal, reset = false, mode = 'new'
           : stable >= 2;
         if (quiet && (!watchSection || nav.sectionVisit.idleMs >= quietMs)) {
           log('ready', details);
+          delete diagnostics.firstFailure;
           report.warnings = [...new Set([...report.warnings, ...(nav.warnings || [])])];
           return nav;
         }
@@ -318,7 +344,7 @@ export async function collectBook({ request, signal, reset = false, mode = 'new'
       }
     }
     code ||= 'navigation_timeout';
-    log('failed', { reason: code, polls, ...observation(observed), ...lastFailureContext });
+    log('failed', { reason: code, polls, ...lastPageObservation, navigation: transition.lastStatus()?.navigation, ...lastFailureContext });
     throw Object.assign(pageError(reason, context, lastUrl, code), { logged: true,
       ...lastFailureContext, ...(documentLoaded && lastNavigation ? { pageNavigation: section ? observed : lastNavigation } : {}) });
   }
@@ -428,14 +454,16 @@ export async function collectBook({ request, signal, reset = false, mode = 'new'
       if (currentPage.kind !== 'book' && confirmedLessonRoute(rootInventory, lesson)) {
         try {
           await beginTransition('OPEN_CONFIRMED_LESSON', { key: lesson.key, expectedUrl: currentPage.url,
-            expectedDocumentToken: currentPage.documentToken, expectedVisitToken: currentPage.sectionVisit.token });
+            expectedDocumentToken: currentPage.documentToken, expectedVisitToken: currentPage.sectionVisit.token },
+            { targetKind: 'lesson', itemIndex: lessonIndex + 1, targetId: lesson.sourceId });
           openedDirectly = true;
         } catch (error) {
           if (error.code !== 'source_lesson_unconfirmed') throw error;
           await returnToContents(currentPage);
         }
       }
-      if (!openedDirectly) await beginTransition('OPEN_MATERIAL_ITEM', { key: lesson.key, expectedUrl: book.url, expectedDocumentToken: book.documentToken });
+      if (!openedDirectly) await beginTransition('OPEN_MATERIAL_ITEM', { key: lesson.key, expectedUrl: book.url, expectedDocumentToken: book.documentToken },
+        { targetKind: 'lesson', itemIndex: lessonIndex + 1, targetId: lesson.sourceId });
       let page = await settleLessonPage(matches, context);
       if (visitedLessons.has(page.lessonId)) throw new Error('Разные карточки открыли один урок. Возможно, исходная вкладка была переключена. Обход остановлен.');
       visitedLessons.add(page.lessonId);
@@ -473,11 +501,13 @@ export async function collectBook({ request, signal, reset = false, mode = 'new'
           verifySections(current);
           if (!current.ready) throw pageError(current.readinessReason || 'Страница ещё не готова к переходу.', 'Открытие раздела', current.url, 'navigation_stale');
           page = current;
-          await beginTransition('OPEN_MATERIAL_ITEM', { key: section.key, expectedUrl: page.url, expectedDocumentToken: page.documentToken, expectedVisitToken: page.sectionVisit.token });
+          await beginTransition('OPEN_MATERIAL_ITEM', { key: section.key, expectedUrl: page.url, expectedDocumentToken: page.documentToken, expectedVisitToken: page.sectionVisit.token },
+            { targetKind: section.kind, targetId: section.sourceId, itemIndex: sections.indexOf(section) + 1 });
           const previousUrl = page.url;
+          const expectedSectionId = section.kind === 'homework' ? 'for-homework' : section.sourceId;
           page = await settleLessonPage(nav => sameBook(nav) && nav.kind === 'lesson' && nav.lessonId === lessonId &&
             nav.url !== previousUrl && activeSection(nav)?.key === section.key &&
-            (!section.sourceId || sectionIdFor(nav.url) === section.sourceId),
+            (!expectedSectionId || sectionIdFor(nav.url) === expectedSectionId),
           `${section.kind === 'homework' ? 'Домашняя работа' : 'Раздел'} «${section.title}» урока «${lesson.title}»`, verifySections);
           verifySections(page);
           // One checkpoint records both the retained page and its visited item.
@@ -511,12 +541,12 @@ export async function collectBook({ request, signal, reset = false, mode = 'new'
     report.failed.push({ url: error.url || lastUrl || report.rootUrl, error: error.message });
     const reason = report.status === 'cancelled' ? 'cancelled' : error.code || (step.stage === 'save_page' ? 'snapshot_error' : 'operation_failed');
     recordFailure(reason, error.url || lastUrl || report.rootUrl, report.status, error.logged, {
-      ...(error.pageNavigation ? observation(error.pageNavigation) : lastPageObservation),
+      ...lastPageObservation, ...(error.pageNavigation ? observation(error.pageNavigation) : {}),
       binding: exporterBindingDiagnostic(error.binding),
       blockedReasonCode: error.blockedReasonCode,
       lessonButton: error.lessonButton,
-      networkError: error.networkError, expectedUrl: error.expectedUrl || error.url || lastUrl,
-      observedUrl: error.observedUrl, navigation: navigationDiagnostic(error.navigation),
+      networkError: error.networkError, stopCause: error.stopCause, expectedUrl: error.expectedUrl || navigationAction?.targetUrl,
+      observedUrl: error.observedUrl, navigation: navigationDiagnostic(error.navigation || transition?.lastStatus()?.navigation),
       attempt: transition?.attempt(), remainingMs: transition ? Math.floor(transition.remaining()) : undefined,
     });
     for (const item of report.items) if (item.status === 'running') item.status = report.status;

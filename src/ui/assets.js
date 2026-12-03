@@ -68,25 +68,26 @@ function resolvedSerializedAudio(parsed, exercise, base) {
 
 const mediaContextFor = (key, current) => /^videos?$/i.test(key) ? "video" : current || MEDIA_CONTAINER.test(key);
 
-function captureMediaBase(capture) {
+function captureMediaBase(capture, isSourcePage) {
   const rpc = capture.data;
   // ProgressMe puts these DTO URLs directly into browser media elements. They
   // resolve in the lesson page even when this envelope arrived through HTTP.
-  if (isExerciseRpc(rpc) && isSourceUrl(capture.pageUrl)) return capture.pageUrl;
+  if (isExerciseRpc(rpc) && isSourcePage(capture.pageUrl)) return capture.pageUrl;
   try {
     const endpoint = new URL(capture.url);
     // Fetch/XHR references retain their API-relative URL semantics. A socket
     // address is a transport endpoint, so resolve its author media in the page.
     if (["http:", "https:"].includes(endpoint.protocol)) return endpoint.href;
-    if (endpoint.protocol === "wss:" && isSourceUrl(capture.pageUrl)) return capture.pageUrl;
+    if (endpoint.protocol === "wss:" && isSourcePage(capture.pageUrl)) return capture.pageUrl;
   } catch { /* Absolute media URLs remain usable without a relative base. */ }
   return undefined;
 }
 
 /** Read only explicit media references; ordinary document/API links are not files. */
-export function collectAssets(snapshots = [], captures = []) {
+export function collectAssets(snapshots = [], captures = [], isSourceOrigin) {
+  const isSourcePage = value => isSourceUrl(value, isSourceOrigin);
   const found = new Map();
-  const add = (value, metadata = {}, base, sourcePage = isSourceUrl(base) ? base : undefined) => {
+  const add = (value, metadata = {}, base, sourcePage = isSourcePage(base) ? base : undefined) => {
     if (typeof value !== "string") return;
     const trimmed = value.trim();
     // URL resolution would turn raw markup such as a player iframe into a relative file path.
@@ -122,7 +123,7 @@ export function collectAssets(snapshots = [], captures = []) {
       if (typeof asset === "string") add(asset, {}, snapshot.url);
       else if (asset && typeof asset === "object") add(asset.url || asset.src, asset, snapshot.url);
     }
-    if (snapshotBookCover(snapshot)) add(snapshot.coverUrl, { kind: "image", name: "Обложка книги" }, snapshot.url);
+    if (snapshotBookCover(snapshot, isSourceOrigin)) add(snapshot.coverUrl, { kind: "image", name: "Обложка книги" }, snapshot.url);
   }
   const addHtmlMedia = (html, base, sourcePage) => {
     for (const tag of html.matchAll(/<(img|audio|video|source|track|a)\b[^>]*>/gi)) {
@@ -159,7 +160,7 @@ export function collectAssets(snapshots = [], captures = []) {
       for (const [childKey, child] of Object.entries(value)) visit(child, childKey, base, depth + 1, mediaContextFor(key, mediaContext), sourcePage, childKey === "JsonData" ? value : undefined);
     }
   };
-  for (const capture of captures) visit(capture.data, "", captureMediaBase(capture), 0, false, isSourceUrl(capture.pageUrl) ? capture.pageUrl : undefined);
+  for (const capture of captures) visit(capture.data, "", captureMediaBase(capture, isSourcePage), 0, false, isSourcePage(capture.pageUrl) ? capture.pageUrl : undefined);
   return [...found.values()];
 }
 

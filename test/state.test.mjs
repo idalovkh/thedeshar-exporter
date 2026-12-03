@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { appendCapture, appendSnapshot, createWorkspace, exceedsWorkspaceCapacity, isSourceUrl, LIMITS } from '../src/lib/state.js';
+import { rememberSourceOrigin } from '../src/lib/source-origins.js';
 
-const url = 'https://platform.desharschool.ru/lesson-editor/book/1254486/lesson/20349346/section/100346962';
+const url = 'https://progressme.ru/lesson-editor/book/1254486/lesson/20349346/section/100346962';
 const snapshot = { url, title: 'Урок', capturedAt: '2026-10-19T00:00:00Z', blocks: [{ text: 'Hello' }] };
 
-test('material routes on both exact HTTPS source origins are accepted without credentials', () => {
-  for (const origin of ['https://platform.desharschool.ru', 'https://progressme.ru']) {
+test('material routes on built-in and connected HTTPS origins are accepted without credentials', async () => {
+  await rememberSourceOrigin({ storage: { local: { async set() {} } } }, 'https://school-one.example');
+  for (const origin of ['https://school-one.example', 'https://progressme.ru']) {
     for (const pathname of ['/cabinet/school/materials/personal', '/cabinet/school/materials/book/867169/content',
       '/cabinet/teacher/materials/book/867169/content', '/lesson-editor/book/867169/lesson/13794943/section/67546487']) {
       assert.equal(isSourceUrl(`${origin}${pathname}`), true);

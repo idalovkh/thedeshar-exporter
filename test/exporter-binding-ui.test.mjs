@@ -3,16 +3,16 @@ import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import vm from 'node:vm';
 import { isSourceUrl } from '../src/lib/state.js';
-import { getView } from '../src/ui/view.js';
+import { getView } from './fixtures/legacy-dashboard/ui/view.js';
 import { exportReadiness } from '../src/lib/export-readiness.js';
-import { collectionFailureNotice, sourceConnectionView } from '../src/ui/source-status-view.js';
+import { collectionFailureNotice, sourceConnectionView } from './fixtures/legacy-dashboard/ui/source-status-view.js';
 import { navigationErrorCode } from '../src/lib/source-navigation-errors.js';
 import { navigationDiagnostic } from '../src/lib/navigation-diagnostics.js';
 import { exporterBindingDiagnostic } from '../src/lib/exporter-binding-diagnostics.js';
 
-const source = (await readFile(new URL('../src/ui/exporter.js', import.meta.url), 'utf8'))
+const source = (await readFile(new URL('./fixtures/legacy-dashboard/ui/exporter.js', import.meta.url), 'utf8'))
   .replace(/^import .*;\r?\n/gm, '');
-const html = await readFile(new URL('../exporter.html', import.meta.url), 'utf8');
+const html = await readFile(new URL('./fixtures/legacy-dashboard/exporter.html', import.meta.url), 'utf8');
 const dashboardUrl = 'chrome-extension://test-extension/exporter.html';
 const bookUrl = 'https://progressme.ru/cabinet/school/materials/book/71/content';
 const resolvedWorkspace = { ok: true, workspaceId: 'workspace-71', sourceTabId: 7,

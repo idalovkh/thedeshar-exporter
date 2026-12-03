@@ -2,14 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import { prepareSourceSite } from '../src/lib/source-site-registration.js';
-import { hydrateSourceOrigins, isTrustedSourceOrigin, rememberSourceOrigin } from '../src/lib/source-origins.js';
+import { hydrateSourceOrigins, isBuiltinSourceOrigin, isTrustedSourceOrigin, rememberSourceOrigin } from '../src/lib/source-origins.js';
 import { isSourceUrl } from '../src/lib/state.js';
-import { sourceBookKey } from '../src/lib/book-workspaces.js';
+import { createBookWorkspaces, sourceBookKey } from '../src/lib/book-workspaces.js';
 import { createExportPackage } from '../src/lib/package.js';
 import { buildMediaRequestUrls } from '../src/lib/media-request-urls.js';
 
 const book = origin => `${origin}/cabinet/school/materials/book/71/content`;
-function browser({ compatible = true, granted = true, blocked = false } = {}) {
+function browser({ origin = 'https://school-one.example', compatible = true, granted = true, blocked = false } = {}) {
   const calls = [], saved = {}, permissions = new Set();
   return { calls, saved,
     storage: { local: { async get(key) { return { [key]: saved[key] }; }, async set(value) { Object.assign(saved, value); } } },
@@ -23,8 +23,8 @@ function browser({ compatible = true, granted = true, blocked = false } = {}) {
         calls.push({ kind: 'execute', ...value });
         const result = value.func ? vm.runInNewContext(`(${value.func.toString()})()`, {
           document: { querySelector: () => compatible ? {} : null },
-          __thedesharNavigation: { inspect: () => ({ kind: 'book', blocked }) },
-          location: { href: book('https://school-one.example') },
+          __materialExporterNavigation: { inspect: () => ({ kind: 'book', blocked }) },
+          location: { href: book(origin) },
         }) : undefined;
         return [{ frameId: 0, result }];
       },
@@ -33,6 +33,22 @@ function browser({ compatible = true, granted = true, blocked = false } = {}) {
     },
   };
 }
+
+test('a previously built-in school requires the same explicit connection as any white label', async () => {
+  const origin = 'https://platform.desharschool.ru';
+  const chrome = browser({ origin });
+  const bookUrl = book(origin);
+  const savedBook = { workspaceId: 'saved-school-book', storageId: 12, bookKey: `${origin}/book/71`,
+    book: { title: 'Saved book', rootUrl: bookUrl }, status: 'finished' };
+  chrome.saved['book-workspaces-v1'] = { durable: true, entries: [savedBook] };
+  assert.equal(isBuiltinSourceOrigin(origin), false);
+  assert.equal(isSourceUrl(bookUrl), false);
+  await prepareSourceSite(chrome, { id: 7, url: bookUrl });
+  assert.deepEqual(chrome.calls.find(call => call.kind === 'permission').origins, [`${origin}/*`]);
+  assert.equal(isSourceUrl(bookUrl), true);
+  const catalogue = createBookWorkspaces({ storage: chrome.storage.local });
+  assert.deepEqual(await catalogue.resolve({ sourceTabId: 7, url: bookUrl }), { ...savedBook, sourceTabId: 7 });
+});
 
 test('a user-selected compatible white label is connected only on its exact origin', async () => {
   const chrome = browser();

@@ -1,5 +1,6 @@
 import { createProblemReport, appendProblemEvent, problemReportForDownload } from './problem-report.js';
 
+const adoptionMarker = workspaceId => `problem-report-adopted:${workspaceId}`;
 const keyFor = tabId => `problem-report:${tabId}`;
 const token = value => typeof value === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(value);
 const bookKey = book => {
@@ -65,7 +66,7 @@ export function createProblemReportStore({ sessionStorage = globalThis.chrome?.s
     });
   }
 
-  async function append(tabId, { ownerTabId, reportId, attemptId, events } = {}) {
+  async function append(tabId, { ownerTabId, reportId, attemptId, events, batchSequence } = {}) {
     const epoch = epochOf(tabId);
     return queued(tabId, async () => {
       check(tabId, epoch);
@@ -73,9 +74,13 @@ export function createProblemReportStore({ sessionStorage = globalThis.chrome?.s
       check(tabId, epoch);
       if (!value || value.ownerTabId !== ownerTabId || value.reportId !== reportId || value.attemptId !== attemptId) throw stale();
       if (!Array.isArray(events) || events.length > 128) throw new Error('Недопустимые события диагностики.');
+      if (batchSequence !== undefined) {
+        if (!Number.isSafeInteger(batchSequence) || batchSequence < 1) throw new Error('Недействительный номер пакета отчёта.');
+        if (batchSequence <= (value.batchSequence || 0)) return response(value);
+      }
       let report = value.report;
       for (const event of events) report = appendProblemEvent(report, event);
-      const next = { ...value, report };
+      const next = { ...value, report, ...(batchSequence ? { batchSequence } : {}) };
       check(tabId, epoch);
       await storage().set({ [keyFor(tabId)]: next });
       check(tabId, epoch);
@@ -88,15 +93,19 @@ export function createProblemReportStore({ sessionStorage = globalThis.chrome?.s
     epochs.set(tabId, epochOf(tabId) + 1);
     cleared.add(tabId);
     // A pending session write completes before removal, so a late callback cannot restore it.
-    return queued(tabId, () => storage().remove(keyFor(tabId)));
+    return queued(tabId, async () => {
+      if (typeof tabId === 'string') await storage().set({ [adoptionMarker(tabId)]: true });
+      await storage().remove(keyFor(tabId));
+    });
   }
-  function adopt(previousKey, workspaceId) {
+  function adopt(previousKey, workspaceId, expectedBookKey) {
     return queued(workspaceId, async () => {
-      const marker = `problem-report-adopted:${workspaceId}`;
+      const marker = adoptionMarker(workspaceId);
       if ((await storage().get(marker))[marker]) return;
       const current = await read(workspaceId);
       const previous = current ? null : await read(previousKey);
-      await storage().set({ [marker]: true, ...(previous ? { [keyFor(workspaceId)]: previous } : {}) });
+      const matchesBook = previous && bookKey(previous.report.book) === expectedBookKey;
+      await storage().set({ [marker]: true, ...(matchesBook ? { [keyFor(workspaceId)]: previous } : {}) });
     });
   }
   return Object.freeze({ begin, append, get, clear, adopt });

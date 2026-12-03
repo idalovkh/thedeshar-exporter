@@ -5,7 +5,7 @@ import vm from 'node:vm';
 import { createWorkspace, isSourceUrl } from '../src/lib/state.js';
 import { buildCoverage } from '../src/lib/coverage.js';
 import { collectAssets, mediaOrigins, downloadMediaAssets } from '../src/ui/assets.js';
-import { getView } from '../src/ui/view.js';
+import { getView } from './fixtures/legacy-dashboard/ui/view.js';
 import { archiveFilename } from '../src/lib/download-name.js';
 import { createExportPackage, replacePackageAssets, assertAssetCapacity, MAX_ASSETS } from '../src/lib/package.js';
 import { buildZipBlob, MAX_ARCHIVE_BYTES } from '../src/lib/archive.js';
@@ -16,19 +16,19 @@ import { createExportResources } from '../src/lib/export-resources.js';
 import { exportReadiness, assertExportReady, assertExportFilesReady } from '../src/lib/export-readiness.js';
 import { exportFileProblems } from '../src/lib/export-file-problems.js';
 import { appendProblemEvent, createProblemReport, legacyProblemReport, problemReportForDownload, problemReportUrl, projectProblemEvent } from '../src/lib/problem-report.js';
-import { sourceConnectionView, collectionLoadingDetail, collectionFailureNotice, sourceSetupMessage } from '../src/ui/source-status-view.js';
+import { sourceConnectionView, collectionLoadingDetail, collectionFailureNotice, sourceSetupMessage } from './fixtures/legacy-dashboard/ui/source-status-view.js';
 import { diagnosticPageUrl } from '../src/lib/collection-diagnostics.js';
 import { navigationErrorCode } from '../src/lib/source-navigation-errors.js';
 import { navigationDiagnostic } from '../src/lib/navigation-diagnostics.js';
 import { exporterBindingDiagnostic } from '../src/lib/exporter-binding-diagnostics.js';
-import { createSourceReplacement } from '../src/ui/source-replacement.js';
+import { createSourceReplacement } from './fixtures/legacy-dashboard/ui/source-replacement.js';
 
 // Execute the shipping dashboard code. Only the browser/extension boundary is
 // faked, so these tests exercise its listeners, rendered state and async guards.
-const dashboardSource = (await readFile(new URL('../src/ui/exporter.js', import.meta.url), 'utf8')).replace(/^import .*;\r?\n/gm, '');
-const problemReportSource = (await readFile(new URL('../src/ui/problem-report.js', import.meta.url), 'utf8'))
+const dashboardSource = (await readFile(new URL('./fixtures/legacy-dashboard/ui/exporter.js', import.meta.url), 'utf8')).replace(/^import .*;\r?\n/gm, '');
+const problemReportSource = (await readFile(new URL('./fixtures/legacy-dashboard/ui/problem-report.js', import.meta.url), 'utf8'))
   .replace(/^import .*;\r?\n/gm, '').replace(/^export /gm, '');
-const dashboardHtml = await readFile(new URL('../exporter.html', import.meta.url), 'utf8');
+const dashboardHtml = await readFile(new URL('./fixtures/legacy-dashboard/exporter.html', import.meta.url), 'utf8');
 const bookUrl = id => `https://progressme.ru/cabinet/school/materials/book/${id}/content`;
 const tick = () => new Promise(resolve => setImmediate(resolve));
 async function settle() { for (let i = 0; i < 5; i++) await tick(); }

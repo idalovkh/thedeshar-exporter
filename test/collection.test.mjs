@@ -548,6 +548,19 @@ test("a newly added section after a transition stops the tour and retains known 
   stoppedAndPersisted(source, "failed");
 });
 
+test("a homework control that lands in a numbered section cannot save or complete that visit", async () => {
+  const homeworkKey = sectionKey(34, "for-homework");
+  const wrongUrl = lessonUrl(34, "58");
+  const source = fakeSource({ lessonIds: [34], sectionOnOpen: (page, key) =>
+    key === homeworkKey ? { ...page, url: wrongUrl } : page });
+  const report = await collect(source);
+  assert.equal(report.status, "failed");
+  assert.deepEqual(source.snapshots.map(page => page.url), [bookUrl, lessonUrl(34, "56"), lessonUrl(34, "57")]);
+  assert.ok(!report.visited.includes(wrongUrl));
+  assert.notEqual(report.items.find(item => item.key === homeworkKey).status, "visited");
+  stoppedAndPersisted(source, "failed");
+});
+
 test("a late section list change on the fresh final read prevents a completed lesson", async () => {
   const source = fakeSource({ finalNavigation: (page) => {
     if (page.url === lessonUrl(34, "for-homework")) page.items.push({ key: sectionKey(34, "late"), title: "Late section", kind: "section", active: false });

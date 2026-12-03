@@ -197,7 +197,7 @@ test("three transitional lesson metadata addresses do not invent three missing c
 });
 
 test("lesson wrappers remain missing without a retained exact section of that origin, book and lesson", () => {
-  for (const other of [null, section.replace(origin, 'https://platform.desharschool.ru'),
+  for (const other of [null, section.replace(origin, 'https://school-one.example'),
     section.replace('/book/867169/', '/book/999/'), section.replace('/lesson/34/', '/lesson/999/'),
     `${section}/unknown`, `${section}?view=other`]) {
     const result = buildCoverage({ snapshots: other ? [{ url: other }] : [], captures: [capture(`${lesson}/section`)] });

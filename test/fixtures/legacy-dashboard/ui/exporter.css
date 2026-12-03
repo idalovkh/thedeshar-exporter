@@ -51,8 +51,7 @@ h2 { font-size: 25px; letter-spacing: -.5px; }
   border-bottom: 1px solid #23324a;
 }
 .app-name { display: inline-flex; align-items: center; gap: 11px; font-size: 19px; font-weight: 800; letter-spacing: -.5px; }
-.app-icon { display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid #39577f; border-radius: 10px; color: #b1cfff; background: var(--color-raised); }
-.app-icon .icon { width: 19px; height: 19px; }
+.app-icon { display: block; flex: none; }
 .header-label { display: flex; align-items: center; gap: 12px; color: var(--color-muted); font-size: 12px; font-weight: 700; letter-spacing: .5px; }
 .header-label > span { color: #6483af; }
 .workspace { width: min(820px, calc(100% - 64px)); margin: 36px auto 0; padding-bottom: 32px; }

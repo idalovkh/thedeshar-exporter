@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 export function confirmedLessonsFixture(name) {
   if (!['confirmed-lessons', 'confirmed-lessons-fallback'].includes(name)) return null;
   const confirmed = name === 'confirmed-lessons';
-  const fixtureOrigin = 'https://platform.desharschool.ru';
+  const fixtureOrigin = 'https://progressme.ru';
   const fixtureBook = `${fixtureOrigin}/cabinet/school/materials/book/71/content`;
   const route = lesson => `${fixtureOrigin}/lesson-editor/book/71/lesson/${lesson}`;
   const section = lesson => `${route(lesson)}/section/${lesson === 8 ? 9 : 11}`;

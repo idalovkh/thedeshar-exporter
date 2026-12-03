@@ -9,7 +9,7 @@ import { createWorkspace, LIMITS } from '../src/lib/state.js';
 const scripts = await Promise.all(['hook.js', 'section-visit.js', 'content.js'].map(file =>
   readFile(new URL(`../src/capture/${file}`, import.meta.url), 'utf8')));
 const tick = () => new Promise(resolve => setImmediate(resolve));
-const sectionUrl = 'https://platform.desharschool.ru/lesson-editor/book/1/lesson/2/section/3';
+const sectionUrl = 'https://progressme.ru/lesson-editor/book/1/lesson/2/section/3';
 const rpc = (SectionId = 3, Count = 0) => ({ Class: 'GetExerciseWsController', Method: 'LoadExercises', IsSuccess: true,
   Value: { Items: [], Count, ...(SectionId === undefined ? {} : { SectionId }) } });
 
@@ -58,7 +58,7 @@ async function source({ full = false } = {}) {
         replaceState(_state, _unused, url) { location.href = new URL(url, location).href; nativeListeners.forEach(fn => fn()); } },
       navigation: { addEventListener(type, fn) { if (type === 'currententrychange') nativeListeners.push(fn); } },
       chrome: { runtime: { sendMessage: message => send(message, sender()), onMessage: { addListener: fn => { runtimeListener = fn; } } } },
-      __thedesharNavigation: { inspect: () => ({ url: location.href, kind: 'lesson', ready: rendered, items: [], title: 'Lesson' }),
+      __materialExporterNavigation: { inspect: () => ({ url: location.href, kind: 'lesson', ready: rendered, items: [], title: 'Lesson' }),
         open: () => ({ ok: true }) },
     };
     page.window = page;
@@ -163,7 +163,7 @@ test('a capture rejected by storage limits cannot acknowledge author data', asyn
 test('an excluded response endpoint cannot acknowledge definitions that were never persisted', async () => {
   const app = await source();
   const result = await app.capture({ observedUrl: sectionUrl,
-    event: { kind: 'websocket', url: 'https://platform.desharschool.ru/auth/login', data: rpc() } });
+    event: { kind: 'websocket', url: 'https://progressme.ru/auth/login', data: rpc() } });
   assert.equal(result.exerciseCapture, undefined);
   assert.equal(app.state.captures.length, 0);
 });
@@ -252,7 +252,7 @@ test('an explicit empty response without a section ID confirms the current homew
 test('out-of-order acknowledgements cannot restore an older complete result', () => {
   const context = vm.createContext({ URL, crypto, Date });
   vm.runInContext(scripts[1], context);
-  const visit = context.__thedesharCreateSectionVisit({ getUrl: () => sectionUrl, getCaptureId: () => 'current-capture' });
+  const visit = context.__materialExporterCreateSectionVisit({ getUrl: () => sectionUrl, getCaptureId: () => 'current-capture' });
   const old = visit.observe(), latest = visit.observe();
   visit.confirm(latest, { received: false, reason: 'incomplete' });
   visit.confirm(old, { received: true });

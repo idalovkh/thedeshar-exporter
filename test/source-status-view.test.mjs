@@ -1,6 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { sourceConnectionView, collectionLoadingDetail, collectionFailureNotice, sourceSetupMessage } from '../src/ui/source-status-view.js';
+import { sourceConnectionView, collectionLoadingDetail, collectionFailureNotice, sourceSetupMessage } from './fixtures/legacy-dashboard/ui/source-status-view.js';
+import { collectionLoadingDetail as inlineLoadingDetail } from '../src/ui/source-status-view.js';
+
+test('the inline status does not announce recovery through a replacement tab', () => {
+  assert.equal(inlineLoadingDetail({ status: 'retrying', recovery: 'replace', attempt: 3 }), '');
+  assert.equal(inlineLoadingDetail({ status: 'retrying', recovery: 'reload', attempt: 2 }), 'Перезагружаем страницу.');
+});
 
 test('a stopped collection explains a known navigation blocker', () => {
   const diagnostics = { failure: { reason: 'navigation_blocked', blockedReasonCode: 'pagination' } };

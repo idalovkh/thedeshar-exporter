@@ -2,8 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createSourceNavigation } from '../src/lib/source-navigation.js';
 import { sourceBookKey } from '../src/lib/book-workspaces.js';
+import { rememberSourceOrigin } from '../src/lib/source-origins.js';
 
-const origin = 'https://platform.desharschool.ru';
+const origin = 'https://progressme.ru';
 const contents = `${origin}/cabinet/school/materials/book/1153358/content`;
 const lesson = `${origin}/lesson-editor/book/1153358/lesson/18601240`;
 const bootstrap = `${lesson}/section`;
@@ -173,8 +174,10 @@ test('the selected lesson may initially land in its explicit homework section', 
   assert.equal((await app.manager.status(binding, started.transition.id)).state, 'source_changed');
 });
 
-for (const url of [firstSection.replace('/book/1153358/', '/book/1153359/'), firstSection.replace(origin, 'https://progressme.ru')]) {
+const otherOrigin = 'https://school-one.example';
+for (const url of [firstSection.replace('/book/1153358/', '/book/1153359/'), firstSection.replace(origin, otherOrigin)]) {
   test(`bootstrap landing cannot cross the selected ${url.includes('1153359') ? 'book' : 'origin'}`, async () => {
+    if (url.startsWith(otherOrigin)) await rememberSourceOrigin({ storage: { local: { async set() {} } } }, otherOrigin);
     const app = fixture({ sourceId: '' }), started = await app.open();
     app.history(bootstrap); await app.manager.status(binding, started.transition.id);
     app.history(url);

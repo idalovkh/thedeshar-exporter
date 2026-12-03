@@ -98,7 +98,7 @@ test('orphaned checkpoints, dropped records and another book are refused without
     if (scenario === 'dropped') state.dropped = 1;
     const app = await retainedApp(state);
     if (scenario === 'book') app.tabs.get(7).url = resumeBook.replace('/71/', '/81/');
-    if (scenario === 'origin') app.tabs.get(7).url = resumeBook.replace('progressme.ru', 'platform.desharschool.ru');
+    if (scenario === 'origin') app.tabs.get(7).url = resumeBook.replace('progressme.ru', 'school-one.example');
     const result = await app.send({ type: 'BEGIN_COLLECTION', workspaceId: app.workspaceId, mode: scenario === 'mode' ? 'unsupported-mode' : 'resume' });
     assert.equal(result.ok, false, scenario);
     assert.equal(app.sessions['collection:7'], undefined, scenario);

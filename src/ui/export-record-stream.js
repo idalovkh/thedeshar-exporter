@@ -30,7 +30,7 @@ async function writeRecord(spool, name, record, signal) {
 }
 
 /** Package one committed record at a time, retaining only inventory metadata. */
-export async function prepareDiskExport(summary, { send, spool, signal, source, onProgress } = {}) {
+export async function prepareDiskExport(summary, { send, spool, signal, source, onProgress, isSourceOrigin } = {}) {
   if (!Number.isSafeInteger(summary.exportRevision) || summary.exportRevision < 0)
     throw Object.assign(new Error('Не удалось определить версию собранной книги. Обновите расширение и повторите сбор.'), { code: 'invalid_export_revision' });
   signal?.throwIfAborted();
@@ -55,8 +55,9 @@ export async function prepareDiskExport(summary, { send, spool, signal, source, 
       const record = redactSensitive(original);
       const number = String(offset + 1).padStart(5, '0');
       originals.set(`originals/${directory}/${number}.json`, await writeRecord(spool, `${directory}-${number}.json`, record, signal));
-      const assets = kind === 'snapshots' ? collectAssets([record]) : collectAssets([], [record]);
-      const originalAssets = new Map((kind === 'snapshots' ? collectAssets([original]) : collectAssets([], [original]))
+      const assetsFor = value => kind === 'snapshots' ? collectAssets([value], [], isSourceOrigin) : collectAssets([], [value], isSourceOrigin);
+      const assets = assetsFor(record);
+      const originalAssets = new Map(assetsFor(original)
         .filter(asset => asset.downloadUnavailable).map(asset => [asset.url, asset]));
       for (const asset of assets) {
         const originalAsset = originalAssets.get(asset.url);
@@ -75,7 +76,7 @@ export async function prepareDiskExport(summary, { send, spool, signal, source, 
   const assets = [...found.values()];
   const prepared = createExportPackage({ snapshots: state.snapshots, captures: state.captures, assets, source,
     dropped: state.dropped, collection: state.collection,
-    warnings: [...(state.warnings || []), ...state.snapshots.flatMap(snapshot => snapshot.warnings || [])] });
+    warnings: [...(state.warnings || []), ...state.snapshots.flatMap(snapshot => snapshot.warnings || [])] }, isSourceOrigin);
   prepared.entries = prepared.entries.map(entry => originals.has(entry.name) ? { ...entry, data: originals.get(entry.name) } : entry);
   return { prepared, assets, state, revision: info.revision };
 }

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { crossingResponseScript, validateCrossingReads } from './lesson-entry-crossing-fixture.mjs';
 
-const fixtureOrigin = 'https://platform.desharschool.ru';
+const fixtureOrigin = 'https://progressme.ru';
 const bookId = '1153358';
 const lessons = [
   { id: '18601240', title: '1. am / is / are', sections: ['91646226', '91646227', '91646228'] },

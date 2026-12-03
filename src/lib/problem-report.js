@@ -1,8 +1,11 @@
-import { collectionDiagnosticsForDownload, diagnosticPageUrl } from './collection-diagnostics.js';
+import { collectionDiagnosticsForDownload, diagnosticPageUrl, knownCollectionReason } from './collection-diagnostics.js';
 import { isSafeMediaUrl, redactSensitive } from './security.js';
 import { isSourceUrl } from './state.js';
 import { navigationErrorCode } from './source-navigation-errors.js';
 import { navigationDiagnostic } from './navigation-diagnostics.js';
+import { collectionOperationDiagnostic } from './collection-operation-diagnostic.js';
+import { exportDiagnosticContext } from './export-diagnostic-context.js';
+import { knownReportPlatform } from './report-environment.js';
 import { boundProblemCollection } from './problem-report-collection-limit.js';
 import { pageReadinessDiagnostic } from './page-readiness-diagnostics.js';
 import { exporterBindingDiagnostic } from './exporter-binding-diagnostics.js';
@@ -15,19 +18,13 @@ const DOWNLOAD_STAGES = new Set(['permissions', 'files', 'hydrate', 'package', '
 const STAGES = new Set(['connection', ...COLLECTION_STAGES, ...DOWNLOAD_STAGES]);
 const STATUSES = new Set(['started', 'waiting', 'ready', 'saved', 'retrying', 'finished', 'failed', 'cancelled',
   'downloaded', 'skipped', 'unavailable']);
-const REASONS = new Set(['section_loading_timeout', 'section_render_timeout', 'navigation_timeout', 'source_disconnected', 'source_timeout', 'source_closed',
-  'source_changed', 'source_update_required', 'navigation_blocked', 'snapshot_error', 'author_data_missing',
-  'author_data_incomplete', 'interrupted', 'operation_failed', 'section_list_changed', 'document_load_timeout',
-  'navigation_stale', 'cancelled', 'connection_error', 'permission_denied', 'export_error', 'archive_limit',
-  'incomplete_export', 'export_changed', 'asset_limit', 'storage_error', 'storage_unavailable', 'export_resources',
-  'zip_write', 'zip_verification', 'file_save_unavailable', 'unsupported_content_type', 'http_error', 'network_error',
-  'temporary_url', 'timeout', 'partial_response', 'unsupported_stream', 'file_limit', 'size_mismatch', 'empty_file',
-  'download_failed', 'ambiguous_media_url', 'invalid_png', 'webp_timeout', 'webp_unavailable',
-  'image_dimensions_invalid', 'image_dimensions_unverified', 'image_dimensions_limit', 'image_resize_failed', 'image_resize_timeout',
-  'image_webp_failed', 'image_webp_timeout',
-  'media_hash_failed', 'source_loading', 'source_network_error', 'source_security_error', 'source_interrupted',
-  'source_unavailable', 'source_left_page', 'transition_timeout', 'retry_exhausted', 'exporter_binding_mismatch',
-  'resume_structure_changed', 'resume_unavailable']);
+const REPORT_REASONS = new Set(['connection_error', 'permission_denied', 'source_unsupported', 'export_error',
+  'archive_limit', 'incomplete_export', 'export_changed', 'asset_limit', 'storage_error', 'storage_unavailable',
+  'export_resources', 'zip_write', 'zip_verification', 'file_save_unavailable', 'unsupported_content_type',
+  'http_error', 'network_error', 'temporary_url', 'timeout', 'partial_response', 'unsupported_stream', 'file_limit',
+  'size_mismatch', 'empty_file', 'download_failed', 'ambiguous_media_url', 'invalid_png', 'webp_timeout',
+  'webp_unavailable', 'image_dimensions_invalid', 'image_dimensions_unverified', 'image_dimensions_limit',
+  'image_resize_failed', 'image_resize_timeout', 'image_webp_failed', 'image_webp_timeout', 'media_hash_failed']);
 const FORMATS = new Set(['html', 'json', 'jpeg', 'png', 'gif', 'webp', 'pdf', 'unknown']);
 const TERMINAL_FILES = new Set(['downloaded', 'failed', 'skipped', 'unavailable']);
 const AUTHOR_STATES = new Set(['received', 'incomplete', 'unobserved', 'unknown']);
@@ -88,8 +85,9 @@ export function projectProblemEvent(value, defaultAt = new Date().toISOString())
   if (!value || !STAGES.has(value.stage) || !STATUSES.has(value.status)) return null;
   const at = value.at ?? defaultAt;
   if (!timestamp(at)) return null;
-  const event = { at, stage: value.stage, status: value.status, ...pageReadinessDiagnostic(value) };
-  if (REASONS.has(value.reason)) event.reason = value.reason;
+  const event = { at, stage: value.stage, status: value.status, ...pageReadinessDiagnostic(value),
+    ...collectionOperationDiagnostic(value), ...exportDiagnosticContext(value) };
+  if (knownCollectionReason(value.reason) || REPORT_REASONS.has(value.reason)) event.reason = value.reason;
   const networkError = navigationErrorCode(value.networkError);
   if (networkError) event.networkError = networkError;
   const navigation = navigationDiagnostic(value.navigation);
@@ -155,11 +153,11 @@ function collectionForReport(value) {
   if (!clean) return null;
   // Keep the legacy fallback's failure context, but apply the same stricter URL/title policy.
   clean.events = clean.events.map(event => eventForReport(event)).filter(Boolean);
-  if (clean.failure) {
+  for (const failure of [clean.failure, clean.firstFailure].filter(Boolean)) {
     for (const key of ['url', 'lastSavedUrl']) {
-      if (clean.failure[key]) clean.failure[key] = problemReportUrl(clean.failure[key]);
+      if (failure[key]) failure[key] = problemReportUrl(failure[key]);
     }
-    for (const key of ['lessonTitle', 'sectionTitle']) if (clean.failure[key]) clean.failure[key] = title(clean.failure[key]);
+    for (const key of ['lessonTitle', 'sectionTitle']) if (failure[key]) failure[key] = title(failure[key]);
   }
   return boundProblemCollection(clean, MAX_PROBLEM_REPORT_BYTES / 2);
 }
@@ -219,6 +217,7 @@ export function createProblemReport(options = {}) {
     version: 2,
     extensionVersion: typeof options.extensionVersion === 'string' && /^\d{1,5}(?:\.\d{1,5}){0,3}$/.test(options.extensionVersion) ? options.extensionVersion : collection?.extensionVersion || 'unknown',
     browserVersion: typeof options.browserVersion === 'string' && /^(?:(?:Chrome|Chromium|Edg|Firefox|Safari)[ /])?\d{1,5}(?:\.\d{1,8}){0,3}$/.test(options.browserVersion) ? options.browserVersion : 'unknown',
+    ...(knownReportPlatform(options.platform) ? { platform: options.platform } : {}),
     book: bookForReport(options.book), startedAt,
     stage: STAGES.has(options.stage) ? options.stage : options.kind === 'collection' ? 'book' : options.kind === 'download' ? 'export' : 'connection',
     status: STATUSES.has(options.status) ? options.status : 'started', events,

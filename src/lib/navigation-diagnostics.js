@@ -9,11 +9,11 @@ const CAUSES = new Set(['expected_navigation', 'expected_commit', 'expected_spa'
   'navigation_after_commit', 'navigation_interrupted', 'network_error', 'navigation_error', 'legacy_transition']);
 const DOCUMENT_ID = /^(?:[a-f\d]{32}|[a-f\d]{8}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{4}-[a-f\d]{12})$/i;
 
-export function diagnosticPageUrl(value) {
+export function diagnosticPageUrl(value, isSourceOrigin) {
   if (typeof value !== 'string') return '';
   try {
     const url = new URL(value);
-    if (!isSourceUrl(url) || url.pathname.length > 256) return '';
+    if (!isSourceUrl(url, isSourceOrigin) || url.pathname.length > 256) return '';
     const book = /^\/cabinet\/(?:school|teacher)\/materials\/book\/\d+\/content\/?$/;
     const lesson = /^\/lesson-editor\/book\/\d+\/lesson\/\d+(?:\/section(?:\/(?:\d+|for-homework))?)?\/?$/;
     return book.test(url.pathname) || lesson.test(url.pathname) ? `${url.origin}${url.pathname}` : '';

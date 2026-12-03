@@ -13,7 +13,8 @@ test('the supported session catalogue migrates idempotently without persisting l
   const options = { storage: local, sessionStorage: session, listLegacy: async () => [{ storageId: 7, state: { book: entry.book } }],
     randomUUID: () => 'must-not-replace-existing-identity' };
   const first = createBookWorkspaces(options);
-  assert.deepEqual(await first.get('saved-book'), entry);
+  const { exporterTabId: _oldWindow, ...sourceBinding } = entry;
+  assert.deepEqual(await first.get('saved-book'), sourceBinding);
   assert.equal((await first.list()).length, 1);
   const persisted = local.values['book-workspaces-v1'].entries[0];
   assert.equal(persisted.sourceTabId, undefined);
@@ -32,8 +33,12 @@ test('new book bindings survive worker restarts only inside the same browser ses
   const options = { storage: local, sessionStorage: session, randomUUID: () => 'workspace-created' };
   const first = await createBookWorkspaces(options).resolve({ sourceTabId: 7, url });
   assert.equal(first.sourceTabId, 7);
-  await createBookWorkspaces(options).update(first.workspaceId, { exporterTabId: 99 });
-  assert.equal((await createBookWorkspaces(options).get(first.workspaceId)).exporterTabId, 99);
+  session.values['book-workspace-bindings-v1'][first.workspaceId].exporterTabId = 99;
+  const sameSession = await createBookWorkspaces(options).get(first.workspaceId);
+  assert.equal(sameSession.sourceTabId, 7);
+  assert.equal(sameSession.exporterTabId, undefined);
+  await createBookWorkspaces(options).update(first.workspaceId, { sourceTabId: 8 });
+  assert.deepEqual(session.values['book-workspace-bindings-v1'][first.workspaceId], { sourceTabId: 8 });
   const restarted = await createBookWorkspaces({ ...options, sessionStorage: storage() }).get(first.workspaceId);
   assert.equal(restarted.sourceTabId, undefined);
   assert.equal(restarted.exporterTabId, undefined);

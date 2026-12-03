@@ -6,7 +6,7 @@ import { appendProblemEvent, createProblemReport, legacyProblemReport,
   problemReportForDownload } from '../src/lib/problem-report.js';
 
 const at = '2026-11-16T09:23:08.527Z';
-const url = 'https://platform.desharschool.ru/cabinet/school/materials/book/1153358/content';
+const url = 'https://progressme.ru/cabinet/school/materials/book/1153358/content';
 
 function projectedReadiness(details) {
   const event = { at, stage: 'book', status: 'failed', reason: 'navigation_timeout', url, ...details };

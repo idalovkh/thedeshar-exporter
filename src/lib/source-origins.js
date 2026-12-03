@@ -1,6 +1,6 @@
-const BUILTIN_ORIGINS = new Set(['https://platform.desharschool.ru', 'https://progressme.ru']);
+const BUILTIN_ORIGIN = 'https://progressme.ru';
 const SITES_KEY = 'source-sites-v1';
-const trusted = new Set(BUILTIN_ORIGINS);
+const trusted = new Set([BUILTIN_ORIGIN]);
 const listening = new WeakSet();
 let hydrationRevision = 0;
 
@@ -11,7 +11,7 @@ export function sourceOrigin(value) {
   } catch { return ''; }
 }
 
-export const isBuiltinSourceOrigin = value => BUILTIN_ORIGINS.has(sourceOrigin(value));
+export const isBuiltinSourceOrigin = value => sourceOrigin(value) === BUILTIN_ORIGIN;
 export const isTrustedSourceOrigin = value => trusted.has(sourceOrigin(value));
 
 export async function rememberSourceOrigin(chrome, value) {
@@ -19,16 +19,16 @@ export async function rememberSourceOrigin(chrome, value) {
   if (!origin) throw new Error('Для подключения нужен безопасный адрес учебной платформы.');
   hydrationRevision++;
   trusted.add(origin);
-  try { await chrome.storage.local.set({ [SITES_KEY]: [...trusted].filter(item => !BUILTIN_ORIGINS.has(item)) }); }
-  catch (error) { if (!BUILTIN_ORIGINS.has(origin)) trusted.delete(origin); throw error; }
+  try { await chrome.storage.local.set({ [SITES_KEY]: [...trusted].filter(item => item !== BUILTIN_ORIGIN) }); }
+  catch (error) { if (origin !== BUILTIN_ORIGIN) trusted.delete(origin); throw error; }
 }
 
 export async function forgetSourceOrigin(chrome, value) {
   const origin = sourceOrigin(value);
-  if (BUILTIN_ORIGINS.has(origin)) return;
+  if (origin === BUILTIN_ORIGIN) return;
   hydrationRevision++;
   trusted.delete(origin);
-  await chrome.storage.local.set({ [SITES_KEY]: [...trusted].filter(item => !BUILTIN_ORIGINS.has(item)) });
+  await chrome.storage.local.set({ [SITES_KEY]: [...trusted].filter(item => item !== BUILTIN_ORIGIN) });
 }
 
 /** Restore only sites that were explicitly connected and still have access. */
@@ -43,7 +43,7 @@ export async function hydrateSourceOrigins(chrome = globalThis.chrome) {
   }));
   if (revision !== hydrationRevision) return;
   trusted.clear();
-  for (const origin of [...BUILTIN_ORIGINS, ...allowed.filter(Boolean)]) trusted.add(origin);
+  for (const origin of [BUILTIN_ORIGIN, ...allowed.filter(Boolean)]) trusted.add(origin);
   if (!listening.has(chrome)) {
     listening.add(chrome);
     chrome.storage.onChanged?.addListener((changes, area) => {

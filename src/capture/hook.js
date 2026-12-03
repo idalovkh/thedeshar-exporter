@@ -1,14 +1,14 @@
 /* Runs in the page's MAIN world. Observes responses; never sends or replays requests. */
 (() => {
   'use strict';
-  const INSTALL_KEY = '__thedesharExporterObserverV1';
+  const INSTALL_KEY = '__materialExporterObserverV1';
   if (window[INSTALL_KEY]) return;
   Object.defineProperty(window, INSTALL_KEY, { value: true });
 
-  const CHANNEL_SOURCE = 'thedeshar-exporter-v1';
+  const CHANNEL_SOURCE = 'material-exporter-v1';
   const MAX_BYTES = 8 * 1024 * 1024;
   const secretKey = /(?:password|passwd|passphrase|authorization|cookie|access[_-]?token|refresh[_-]?token|auth[_-]?token|session[_-]?token|jwt[_-]?token|client[_-]?secret|api[_-]?key|private[_-]?key|^token$|^jwt$|^secret$|^session$|^session_?id$|^credentials?$|^csrf(?:_?token)?$|^xsrf(?:_?token)?$|^email$|^phone(?:_number)?$|^students?$|^users?$|^payments?$)/i;
-  const deniedPath = /(?:^|\/)(?:auth|login|logout|oauth|signin|signup|account|profile|users?|students?|employees?|members?|payments?|billing|finance|notifications?|analytics|telemetry|messages?|chats?)(?:\/|$)/i;
+  const deniedPath = /(?:^|\/)(?:auth|login|logout|oauth|signin|signup|account|profile|users?|students?|employees?|members?|payments?|billing|finance|notifications?|analytics|telemetry|track|tracking|messages?|chats?)(?:\/|$)/i;
   const secretQuery = /^(?:.*token|auth(?:orization)?|api[_-]?key|key|password|passwd|secret|session(?:id)?|sid|jwt|signature|sig|credential|policy|key[_-]?pair[_-]?id|code|csrf(?:[_-]?token)?|xsrf(?:[_-]?token)?|x[_-]amz[_-].*|x[_-]goog[_-].*)$/i;
   const materialKey = /^(?:materials?|books?|lessons?|sections?|exercises?|units?|blocks?|exercise_type|exerciseType|answer_key|answerKey|correct_answers|correctAnswers|wordlist|word_list|vocabulary_words)$/i;
   // Confirmed by ProgressMe lesson_shell GetExerciseWsController and the
@@ -28,6 +28,32 @@
   const responseScope = () => ({ page: location.href, epoch: captureEpoch, revision: routeRevision });
   // The collector waits for in-flight HTTP/RPC responses before saving a page.
   let pendingRequests = 0;
+  let capturePipeline = {};
+  function count(operation, outcome, epoch = captureEpoch) {
+    if (!operation || epoch !== captureEpoch || !observing()) return;
+    const counters = capturePipeline[operation] ||= {};
+    counters[outcome] = Math.min(65535, (counters[outcome] || 0) + 1);
+  }
+
+  function httpOperation(url) {
+    if (!allowedEndpoint(url)) return null;
+    const path = new URL(url, location.href).pathname;
+    const token = path.split('/').findLast(part => /^(?:books?|lessons?|exercises?|sections?|materials?)$/i.test(part))?.toLowerCase();
+    if (!token) return null;
+    if (token.startsWith('book')) return 'book';
+    if (token.startsWith('lesson')) return 'lesson';
+    if (token.startsWith('exercise')) return 'exercises';
+    return 'material';
+  }
+
+  function recordHttpStatus(operation, status, epoch) {
+    if (!operation || epoch !== captureEpoch || !observing() || !Number.isInteger(status) || status < 400 || status > 599) return;
+    count(operation, 'httpFailed', epoch);
+    capturePipeline[operation].lastFailedHttpStatus = status;
+  }
+
+  const rpcOperation = rpc => rpc.controller === 'GetExerciseWsController' ? 'exercises' :
+    rpc.controller === 'LessonWsController' ? 'lesson' : 'book';
   const socketRequests = new WeakMap();
   const pendingSocketRequests = new Set();
   const MAX_PENDING_RPC = 256;
@@ -55,7 +81,7 @@
 
   function postActivity() {
     if (stateKnown && enabled && channel && materialPage()) {
-      window.postMessage({ source: CHANNEL_SOURCE, direction: 'activity', channel, revision: channelRevision, pending: pendingRequests }, location.origin);
+      window.postMessage({ source: CHANNEL_SOURCE, direction: 'activity', channel, revision: channelRevision, pending: pendingRequests, capturePipeline }, location.origin);
     }
   }
 
@@ -94,8 +120,9 @@
     for (const key of Object.keys(value).slice(0, 32)) visitRpc(value[key], callback, depth + 1, budget);
   }
 
-  function releaseSocketRequest(entry) {
-    entry.pending.delete(entry);
+  function releaseSocketRequest(entry, outcome) {
+    if (!entry.pending.delete(entry)) return;
+    if (outcome) count(rpcOperation(entry), outcome, entry.epoch);
     pendingSocketRequests.delete(entry);
     entry.finished();
   }
@@ -108,31 +135,35 @@
       const parsed = JSON.parse(raw.replace(/^\x1e|\x1e$/g, ''));
       visitRpc(parsed, rpc => {
         if (pendingSocketRequests.size >= MAX_PENDING_RPC) { postIssue('response_too_complex'); return; }
+        count(rpcOperation(rpc), 'requested', epoch);
         const entry = { ...rpc, epoch, pending: state.pending, finished: trackRequest(state.url) };
         state.pending.add(entry); pendingSocketRequests.add(entry); added.push(entry);
       });
     } catch { /* Unsupported frames do not affect the application's socket. */ }
-    return () => { for (const entry of added) releaseSocketRequest(entry); };
+    return () => { for (const entry of added) releaseSocketRequest(entry, 'networkFailed'); };
   }
 
-  function finishSocketRequests(state, parsed) {
+  function finishSocketRequests(state, parsed, recognized) {
     visitRpc(parsed, (rpc, envelope) => {
       if (typeof envelope.IsSuccess !== 'boolean') return;
       // Keep retired descriptors until their replies arrive. A response from a
       // previous capture must not clear a new request with the same RPC method.
       const entry = [...state.pending].find(candidate => candidate.controller === rpc.controller &&
         candidate.method === rpc.method && candidate.id === rpc.id);
-      if (entry) releaseSocketRequest(entry);
+      if (entry) {
+        count(rpcOperation(entry), 'received', entry.epoch);
+        releaseSocketRequest(entry, !envelope.IsSuccess ? 'rejected' : recognized ? 'recognized' : 'unrecognized');
+      }
     });
   }
 
-  function publish(event) {
+  function publish(event, operation) {
     window.postMessage({ source: CHANNEL_SOURCE, direction: 'event', channel, revision: channelRevision,
-      observedPage: routeUrl(), event }, location.origin);
+      observedPage: routeUrl(), operation, event }, location.origin);
   }
 
-  function accept(event) {
-    if (stateKnown) { if (enabled && channel) publish(event); return; }
+  function accept(event, operation) {
+    if (stateKnown) { if (enabled && channel) publish(event, operation); return; }
     if (bootstrapIssues.has('bootstrap_overflow')) return;
     const bytes = new TextEncoder().encode(JSON.stringify(event)).byteLength;
     if (bootstrap.length >= MAX_BOOTSTRAP_EVENTS || bootstrapBytes + bytes > MAX_BOOTSTRAP_BYTES) {
@@ -141,13 +172,13 @@
       bootstrapIssues.add('bootstrap_overflow');
       return;
     }
-    bootstrap.push({ event, page: location.href, revision: routeRevision });
+    bootstrap.push({ event, operation, page: location.href, revision: routeRevision });
     bootstrapBytes += bytes;
   }
 
   function restore(value, revisionChanged) {
     const nextEnabled = value === true && materialPage();
-    if (!nextEnabled || stateKnown && revisionChanged) { captureEpoch++; pendingRequests = 0; }
+    if (!nextEnabled || stateKnown && revisionChanged) { captureEpoch++; pendingRequests = 0; capturePipeline = {}; }
     enabled = nextEnabled;
     if (stateKnown) return;
     stateKnown = true;
@@ -155,7 +186,7 @@
       if (bootstrap.some(item => item.page !== location.href || item.revision !== routeRevision)) {
         bootstrapIssues.add('bootstrap_navigation_changed');
       } else if (!bootstrapIssues.size) {
-        for (const { event } of bootstrap) publish(event);
+        for (const { event, operation } of bootstrap) publish(event, operation);
       }
       for (const code of bootstrapIssues) postIssue(code);
     }
@@ -300,10 +331,10 @@
     });
   }
 
-  function deliver(kind, url, raw, { page, epoch, revision }, observeRpc) {
+  function deliver(kind, url, raw, { page, epoch, revision, operation }, observeRpc) {
     if (epoch !== captureEpoch) return;
     if (!observing() || !materialPage() || !allowedEndpoint(url)) return;
-    let parsed = raw;
+    let parsed = raw, recognized = false;
     try {
       if (typeof raw === 'string') {
         if (raw.length > MAX_BYTES || new TextEncoder().encode(raw).byteLength > MAX_BYTES) {
@@ -330,12 +361,19 @@
       }
       const sanitizedUrl = safeUrl(url);
       if (!sanitizedUrl) return;
-      accept({ kind, url: sanitizedUrl, receivedAt: new Date().toISOString(), data });
+      recognized = true;
+      let op = operation;
+      if (!op && rpcEnvelope(data)) {
+        const rpc = authoredRpc(data);
+        if (rpc) op = rpcOperation(rpc);
+      }
+      accept({ kind, url: sanitizedUrl, receivedAt: new Date().toISOString(), data }, op || 'material');
     } catch (error) {
       if (ISSUE_CODES.has(error?.captureCode)) postIssue(error.captureCode, page, epoch);
       // Unsupported/binary/non-JSON messages are not material exports.
     } finally {
-      observeRpc?.(parsed);
+      if (operation) count(operation, recognized ? 'recognized' : 'unrecognized', epoch);
+      observeRpc?.(parsed, recognized);
     }
   }
 
@@ -382,12 +420,16 @@
       const requestUrl = typeof args[0] === 'string' || args[0] instanceof URL ? String(args[0]) : args[0]?.url;
       const scope = responseScope();
       const requestObserved = observing();
+      scope.operation = httpOperation(requestUrl);
+      count(scope.operation, 'requested', scope.epoch);
       const finished = trackRequest(requestUrl);
       let promise;
       try { promise = Reflect.apply(originalFetch, this, args); }
-      catch (error) { finished(); throw error; }
+      catch (error) { count(scope.operation, 'networkFailed', scope.epoch); finished(); throw error; }
       promise.then(response => {
         if (!requestObserved || scope.epoch !== captureEpoch || !observing() || !materialPage() || !allowedEndpoint(response.url || requestUrl)) return;
+        count(scope.operation, 'received', scope.epoch);
+        recordHttpStatus(scope.operation, response.status, scope.epoch);
         const type = response.headers?.get('content-type') || '';
         const length = Number(response.headers?.get('content-length') || 0);
         if (!/json/i.test(type) && !/\/(?:materials?|books?|lessons?|exercises?|sections?)(?:\/|\?|$)/i.test(requestUrl || '')) return;
@@ -411,9 +453,10 @@
             }
             text += decoder.decode();
             deliver('fetch', response.url || requestUrl, text, scope);
-          } catch { /* Response stream can be aborted by the application. */ }
+          } catch { count(scope.operation, 'streamFailed', scope.epoch); }
         })();
-      }).catch(() => {}).finally(finished);
+      }, () => count(scope.operation, 'networkFailed', scope.epoch))
+        .catch(() => count(scope.operation, 'streamFailed', scope.epoch)).finally(finished);
       return promise;
     };
   }
@@ -429,18 +472,21 @@
     window.XMLHttpRequest.prototype.send = function (...args) {
       const scope = responseScope();
       const requestObserved = observing();
+      scope.operation = httpOperation(xhrUrls.get(this));
+      count(scope.operation, 'requested', scope.epoch);
       const finished = trackRequest(xhrUrls.get(this));
       this.addEventListener('loadend', () => {
-        finished();
         const url = this.responseURL || xhrUrls.get(this);
-        if (!requestObserved || scope.epoch !== captureEpoch || !observing() || !materialPage() || !allowedEndpoint(url)) return;
+        if (!requestObserved || scope.epoch !== captureEpoch || !observing() || !materialPage() || !allowedEndpoint(url)) { finished(); return; }
+        count(scope.operation, this.status === 0 ? 'networkFailed' : 'received', scope.epoch);
+        recordHttpStatus(scope.operation, this.status, scope.epoch);
         try {
           if (this.responseType === 'json') deliver('xhr', url, this.response, scope);
           else if (this.responseType === '' || this.responseType === 'text') deliver('xhr', url, this.responseText, scope);
-        } catch { /* Reading unsupported response types can throw. */ }
+        } catch { count(scope.operation, 'streamFailed', scope.epoch); } finally { finished(); }
       }, { once: true });
       try { return Reflect.apply(originalSend, this, args); }
-      catch (error) { finished(); throw error; }
+      catch (error) { count(scope.operation, 'networkFailed', scope.epoch); finished(); throw error; }
     };
   }
 
@@ -468,13 +514,13 @@
         const url = String(args[0]);
         const state = { url, pending: new Set() };
         socketRequests.set(socket, state);
-        const close = () => { for (const entry of state.pending) releaseSocketRequest(entry); };
+        const close = () => { for (const entry of state.pending) releaseSocketRequest(entry, 'disconnected'); };
         socket.addEventListener('close', close);
         socket.addEventListener('error', close);
         socket.addEventListener('message', event => {
           if (!observing() || !materialPage() || !allowedEndpoint(url)) return;
           const scope = responseScope();
-          const finish = parsed => finishSocketRequests(state, parsed);
+          const finish = (parsed, recognized) => finishSocketRequests(state, parsed, recognized);
           if (typeof event.data === 'string') deliver('websocket', url, event.data, scope, finish);
           else if (event.data instanceof ArrayBuffer) {
             if (event.data.byteLength > MAX_BYTES) postIssue('response_too_large', scope.page, scope.epoch);

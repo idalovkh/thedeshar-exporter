@@ -6,7 +6,7 @@ import vm from 'node:vm';
 const scripts = await Promise.all(['section-visit.js', 'content.js'].map(name =>
   readFile(new URL(`../src/capture/${name}`, import.meta.url), 'utf8')));
 const tick = () => new Promise(resolve => setImmediate(resolve));
-const sectionUrl = 'https://platform.desharschool.ru/lesson-editor/book/1/lesson/2/section/3';
+const sectionUrl = 'https://progressme.ru/lesson-editor/book/1/lesson/2/section/3';
 const captureId = 'capture-startup-00000001';
 
 function source() {
@@ -34,7 +34,7 @@ function source() {
     }, setTimeout, clearTimeout,
     chrome: { runtime: { sendMessage: message => message.type === 'CAPTURE_READY' ? ready : Promise.resolve({ ok: true }),
       onMessage: { addListener: callback => { listener = callback; } } } },
-    __thedesharNavigation: {
+    __materialExporterNavigation: {
       inspect() { reads.push('inspect'); return { url: location.href, kind: 'lesson', ready: true, items: [], title: 'Lesson' }; },
       prepare() { commands.push('prepare'); return { ok: true }; },
       open() { commands.push('open'); return { ok: true }; },

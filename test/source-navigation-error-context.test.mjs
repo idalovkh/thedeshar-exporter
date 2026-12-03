@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { sourceStatusError } from '../src/lib/source-navigation-errors.js';
-import { sourceConnectionView, collectionFailureNotice } from '../src/ui/source-status-view.js';
+import { sourceConnectionView, collectionFailureNotice } from './fixtures/legacy-dashboard/ui/source-status-view.js';
 
 const sourceDocumentId = '11111111-1111-4111-8111-111111111111';
 const navigation = cause => ({ event: 'onBeforeNavigate', phase: 'committed', cause, sourceDocumentId,

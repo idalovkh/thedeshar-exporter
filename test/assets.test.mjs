@@ -32,20 +32,20 @@ test("cover metadata from lessons, invalid source identities and unsafe URLs can
 });
 
 test("asset inventory resolves explicit references, keeps extensions and deduplicates", () => {
-  const assets = collectAssets([{ url: "https://platform.desharschool.ru/lesson-editor/book/1/lesson/2", assets: [
+  const assets = collectAssets([{ url: "https://progressme.ru/lesson-editor/book/1/lesson/2", assets: [
     { url: "/files/cat.png", name: "Кот", kind: "image" },
     { url: "https://cdn.example.org/words.mp3", kind: "audio" },
     { url: "http://127.0.0.1/private.png" },
-  ] }], [{ url: "https://platform.desharschool.ru/api/lesson/2", data: {
-    imageUrl: "https://platform.desharschool.ru/files/cat.png",
+  ] }], [{ url: "https://progressme.ru/api/lesson/2", data: {
+    imageUrl: "https://progressme.ru/files/cat.png",
     fileUrl: "https://cdn.example.org/worksheet.pdf",
-    lessonUrl: "https://platform.desharschool.ru/api/lesson/3",
+    lessonUrl: "https://progressme.ru/api/lesson/3",
     ordinaryLink: "https://example.org/article",
   } }]);
   assert.equal(assets.length, 3);
   assert.equal(assets[0].name, "Кот.png");
   assert.equal(assets[2].name, "worksheet.pdf");
-  assert.deepEqual(mediaOrigins(assets), ["https://platform.desharschool.ru/*", "https://cdn.example.org/*"]);
+  assert.deepEqual(mediaOrigins(assets), ["https://progressme.ru/*", "https://cdn.example.org/*"]);
 });
 
 test("animated PNG URLs in generic capture fields are collected as media", () => {
@@ -72,7 +72,7 @@ test("asset metadata filenames do not become extra API-relative downloads", () =
 });
 
 test("signed, private and embedded URLs cannot become credentialed download requests", () => {
-  const assets = collectAssets([{ url: "https://platform.desharschool.ru/materials", assets: [
+  const assets = collectAssets([{ url: "https://progressme.ru/materials", assets: [
     { url: "https://cdn.example.org/file.pdf?token=secret&size=5", kind: "pdf" },
     { url: "https://cdn.example.org/clean.mp3", downloadUnavailable: true, reason: "Temporary link" },
     { url: "https://user:password@cdn.example.org/file.png" },

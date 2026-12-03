@@ -9,16 +9,27 @@
 
 ```sh
 node test/acceptance/resume-storage-chrome.mjs /private/tmp/exporter-storage-check
-node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-resume-check . resume-confirmed
-node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-resume-lesson-check . resume-from-lesson
-node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-direct-check . confirmed-lessons
-node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-fallback-check . confirmed-lessons-fallback
 ```
 
-Первый сценарий полностью закрывает и заново запускает Chrome с тем же тестовым
+Этот сценарий полностью закрывает и заново запускает Chrome с тем же тестовым
 профилем: данные, даты и ID книги должны сохраниться, а разрешения управления
 и привязки к вкладкам — исчезнуть до нового подключения. Он также выполняет
 восемь проверок перехода на постоянную область настоящего IndexedDB.
+
+Сценарии `collection-navigation-chrome.mjs`, `stall-recovery-chrome.mjs` и
+`exporter-binding-chrome.mjs` проверяют прежнюю версию с отдельной страницей.
+Распакуйте установочный ZIP этой версии в каталог с `exporter.html` и передайте
+этот каталог вторым аргументом. Для актуальной сборки используйте [проверку
+встроенной панели](#сбор-во-встроенной-панели).
+
+```sh
+legacy_exporter=$(mktemp -d /private/tmp/exporter-1.1.0.XXXXXX)
+unzip -q dist/exporter-1.1.0.zip -d "$legacy_exporter"
+node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-resume-check "$legacy_exporter" resume-confirmed
+node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-resume-lesson-check "$legacy_exporter" resume-from-lesson
+node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-direct-check "$legacy_exporter" confirmed-lessons
+node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-fallback-check "$legacy_exporter" confirmed-lessons-fallback
+```
 
 `resume-confirmed` останавливает настоящий сбор после первого подтверждённого
 раздела, затем нажимает «Продолжить сбор». Источник присылает изменённый первый
@@ -182,21 +193,21 @@ python3 test/acceptance/verify-import.py /absolute/baseline.zip /absolute/candid
 
 ## Начальная перезагрузка и восстановление навигации
 
-`collection-navigation-chrome.mjs` устанавливает исходное расширение с настоящими
-`background.js`, интерфейсом и коллектором в отдельный временный профиль Chrome.
+`collection-navigation-chrome.mjs` устанавливает переданную прежнюю сборку в
+отдельный временный профиль Chrome.
 Ответы поддерживаемого сайта полностью подменяются фикстурой одной книги,
 одного урока и раздела с подтверждённым пустым списком заданий.
 
-Запускайте сценарии отдельно; каждый получает свежий профиль:
+Запускайте каждый сценарий с каталогом `$legacy_exporter`, подготовленным выше.
 
 ```sh
-node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-navigation-race . race
-node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-navigation-slow . slow
-node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-navigation-network . network
-node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-navigation-manual . manual
+node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-navigation-race "$legacy_exporter" race
+node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-navigation-slow "$legacy_exporter" slow
+node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-navigation-network "$legacy_exporter" network
+node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-navigation-manual "$legacy_exporter" manual
+node test/acceptance/stall-recovery-chrome.mjs /private/tmp/exporter-stall-legacy "$legacy_exporter"
 ```
 
-Для сравнения с прежней сборкой замените `.` на распакованный установочный ZIP.
 В сценарии `race` CDP приостанавливает настоящий обработчик перед собственной
 навигацией и вызывает `history.replaceState` старого документа. Само событие
 history и последующая перезагрузка создаются Chrome; события менеджера не
@@ -205,6 +216,8 @@ history и последующая перезагрузка создаются Ch
 Сценарий `network` прерывает загрузку документа и проверяет автоматическое
 восстановление. Сценарий `manual` перезагружает уже подтверждённую страницу,
 проверяет остановку, запрет ZIP и скачивание отчёта с реальными document ID.
+`stall-recovery-chrome.mjs` проверяет зависание документа и восстановление
+сбора в новой вкладке с сохранением контрольных точек и общего срока ожидания.
 
 Результат содержит версию Chrome, SHA-256 проверенных исходников и диагностические
 JSON. Проверка не включает выдачу разрешений и запись ZIP с медиа. Для отдельного
@@ -221,11 +234,11 @@ JSON. Проверка не включает выдачу разрешений �
 чтобы браузер не растягивал заданный промежуток до секунды.
 
 ```sh
-node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-lesson-after . lesson-after
-node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-lesson-before . lesson-before
-node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-lesson-crossing . lesson-crossing
-node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-lesson-crossing-mismatch . lesson-crossing-mismatch
-node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-lesson-manual . lesson-manual
+node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-lesson-after "$legacy_exporter" lesson-after
+node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-lesson-before "$legacy_exporter" lesson-before
+node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-lesson-crossing "$legacy_exporter" lesson-crossing
+node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-lesson-crossing-mismatch "$legacy_exporter" lesson-crossing-mismatch
+node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-lesson-manual "$legacy_exporter" lesson-manual
 ```
 
 `lesson-after` получает первый исходный ответ после появления конкретного адреса
@@ -247,7 +260,7 @@ ID раздела сохраняется один раз, служебный о�
 Отдельная проверка нативного Navigation API:
 
 ```sh
-node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-native-navigation . api-probe
+node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-native-navigation "$legacy_exporter" api-probe
 ```
 
 Она устанавливает обработчик `currententrychange` в изолированном мире расширения,
@@ -262,12 +275,11 @@ node test/acceptance/collection-navigation-chrome.mjs /private/tmp/exporter-nati
 к платформе. Запускайте его в Chrome 148 и актуальном Chrome:
 
 ```sh
-node test/acceptance/exporter-binding-chrome.mjs /private/tmp/exporter-binding-current
-CHROME_PATH='/absolute/path/to/chrome-148' node test/acceptance/exporter-binding-chrome.mjs /private/tmp/exporter-binding-148
+node test/acceptance/exporter-binding-chrome.mjs /private/tmp/exporter-binding-current "$legacy_exporter"
+CHROME_PATH='/absolute/path/to/chrome-148' node test/acceptance/exporter-binding-chrome.mjs /private/tmp/exporter-binding-148 "$legacy_exporter"
 ```
 
-Для сравнения с прежней версией передайте дополнительным аргументом каталог
-распакованного установочного ZIP. Каждый запуск требует нового выходного каталога.
+Каждый запуск требует нового выходного каталога.
 Стенд проверяет переход со старого адреса окна, начало сбора при скрытом `tab.url`,
 фокусировку владельца через инициализацию второго окна, отмену ожидающей проверки,
 отказ старому документу, новый сбор, восстановление после перезапуска worker
@@ -276,3 +288,53 @@ CHROME_PATH='/absolute/path/to/chrome-148' node test/acceptance/exporter-binding
 расширения не подменяются. Нативное нажатие значка на панели и медиа-ZIP
 в эту проверку не входят. Отчёт содержит версию браузера и SHA-256 проверенных
 исходников. Профили пользователя и его материалы не используются.
+
+## Сбор во встроенной панели
+
+Стенд запускает изолированный Chrome с синтетическими книгами. Сравнивает
+ширину страницы до и после открытия панели и проверяет сбор в одной вкладке
+с перезагрузкой документа. После остановки сбора или перезапуска фонового
+процесса проверяет продолжение с контрольной точки. Кнопки панели скачивают
+ZIP книги и JSON-отчёт другой книги из той же вкладки. DevTools блокирует
+первое скачивание, чтобы проверить сброс прогресса и возможность повтора.
+После повтора Chrome сохраняет файлы в выходной каталог без системного диалога.
+Стенд проверяет CRC файлов ZIP через Python, содержание двух разделов и закрытие
+фонового документа. Отчёт записывает имена, которые расширение передаёт Chrome
+для диалога сохранения. Имя файла на диске при запуске через DevTools может
+отличаться. После скачивания тест открывает параметры расширения и читает журнал попыток
+из отдельной вкладки. Он проверяет причину прерывания, сохранённый номер события
+и привязку навигационной команды к запуску. Снимки панели и отчёт прогона остаются в каталоге.
+
+```sh
+node test/acceptance/inline-exporter-chrome.mjs /private/tmp/exporter-inline-stop . stop
+node test/acceptance/inline-exporter-chrome.mjs /private/tmp/exporter-inline-restart . restart-worker
+```
+
+Последний аргумент задаёт локаль веб-контента Chrome и язык HTML книги
+раздельно. Стенд сверяет `navigator.language`, локаль `Intl`, заголовок
+`Accept-Language` и атрибут `lang`. В английской книге карточка урока содержит
+кнопку `Open lesson` без ID и ссылки. Вариант `en-unit` проверяет подписи
+`Open a unit` и `Exercises for homework` на кнопках без ссылки. В обоих языках
+стенд проверяет раздел домашней работы и его исходное задание в скачанном ZIP.
+
+```sh
+node test/acceptance/inline-exporter-chrome.mjs /private/tmp/exporter-en-chrome-en-book . stop en-US/en
+node test/acceptance/inline-exporter-chrome.mjs /private/tmp/exporter-en-chrome-en-unit . stop en-US/en-unit
+node test/acceptance/inline-exporter-chrome.mjs /private/tmp/exporter-ru-chrome-en-book . stop ru-RU/en
+node test/acceptance/inline-exporter-chrome.mjs /private/tmp/exporter-en-chrome-ru-book . stop en-US/ru
+```
+
+Стенд задаёт локаль страницы через DevTools. Язык меню Chrome, системный диалог
+сохранения и встроенный автоперевод страницы не участвуют в этой проверке.
+
+Вариант `media-permission` использует книгу с WAV на отдельном HTTPS-домене.
+Первое нажатие «Скачать ZIP» ожидает доступ к этому домену. Стенд проверяет
+отсутствие частичного ZIP, подтверждает запрос только для домена WAV и сверяет
+его байты в скачанном архиве. Подтверждение доступа имитируется через
+`chrome.permissions` во временной копии расширения. Chrome скачивает WAV с
+локального HTTPS-сервера. Стенд использует `openssl` для выпуска тестового
+сертификата и доверяет ему только в изолированном профиле.
+
+```sh
+node test/acceptance/inline-exporter-chrome.mjs /private/tmp/exporter-inline-media . stop media-permission
+```

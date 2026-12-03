@@ -97,3 +97,17 @@ test('codec corruption errors never masquerade as a memory-admission original fa
     assert.equal(file.status, 'failed'); assert.equal(file.originalImage, undefined); assert.equal(file.data, undefined);
   } finally { await spool.dispose(); }
 });
+
+test('a 42.2 MP JPEG outside the original limit is omitted and the next file is saved', async () => {
+  const memory = memoryOPFS(), spool = await createExportSpool({ jobId: 'large-jpeg', storage: memory.storage, locks: null });
+  const jpeg = Buffer.from('ffd8ffc0000b08130721d401011100ffda0008010100003f0000ffd9', 'hex');
+  try {
+    const [missing, audio] = await downloadDiskMedia([{ ...asset(1), name: 'photo.jpg', url: 'https://cdn.example.org/photo.jpg' }, asset(2)], { spool, resources: testResources({ admit: false }),
+      fetchFile: async url => url.endsWith('photo.jpg') ? new Response(jpeg, { headers: { 'content-type': 'image/jpeg' } })
+        : new Response('ID3audio', { headers: { 'content-type': 'audio/mpeg' } }) });
+    assert.equal(missing.status, 'failed');
+    assert.match(missing.error, /8660 × 4871.*40 Мп/);
+    assert.equal(missing.data, undefined);
+    assert.equal(audio.status, 'downloaded');
+  } finally { await spool.dispose(); }
+});

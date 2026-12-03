@@ -1,10 +1,10 @@
 /* Isolated-world bridge and best-effort snapshot of the currently open material page. */
 (() => {
   'use strict';
-  const INSTALL_KEY = '__thedesharExporterContentV1';
+  const INSTALL_KEY = '__materialExporterContentV1';
   if (globalThis[INSTALL_KEY]) return;
   globalThis[INSTALL_KEY] = true;
-  const SOURCE = 'thedeshar-exporter-v1';
+  const SOURCE = 'material-exporter-v1';
   const channel = crypto.randomUUID();
   const documentToken = crypto.randomUUID();
   const MAX_BYTES = 8 * 1024 * 1024;
@@ -22,10 +22,36 @@
   let stateRevision = 0;
   let captureState = 'pending';
   const pageCommands = new Set(['MATERIAL_NAVIGATION', 'PREPARE_BOOK', 'PAGE_SNAPSHOT', 'OPEN_MATERIAL_ITEM', 'OPEN_CONFIRMED_LESSON', 'NAVIGATE_SOURCE']);
-  const sectionVisit = globalThis.__thedesharCreateSectionVisit({ getUrl: () => location.href, getCaptureId: () => captureId });
+  const sectionVisit = globalThis.__materialExporterCreateSectionVisit({ getUrl: () => location.href, getCaptureId: () => captureId });
   // Reported by the MAIN observer for the active capture revision only. The
   // collector treats it as a timing hint; snapshots never include it.
   let network = null;
+  const operations = ['book', 'lesson', 'exercises', 'material'];
+  let observerCounters = {}, deliveryCounters = {};
+
+  function readObserverCounters(value) {
+    const rows = {};
+    for (const operation of operations) {
+      const input = value?.[operation];
+      if (!input || typeof input !== 'object') continue;
+      const row = {};
+      for (const key of ['requested', 'received', 'recognized', 'rejected', 'disconnected', 'networkFailed',
+        'httpFailed', 'streamFailed', 'unrecognized']) {
+        if (Number.isInteger(input[key]) && input[key] > 0 && input[key] <= 65535) row[key] = input[key];
+      }
+      if (Number.isInteger(input.lastFailedHttpStatus) && input.lastFailedHttpStatus >= 400 && input.lastFailedHttpStatus <= 599) {
+        row.lastFailedHttpStatus = input.lastFailedHttpStatus;
+      }
+      if (Object.keys(row).length) rows[operation] = row;
+    }
+    return rows;
+  }
+
+  function countDelivery(operation, outcome) {
+    const row = deliveryCounters[operation] ||= {};
+    row[outcome] = Math.min(65535, (row[outcome] || 0) + 1);
+  }
+
   const ISSUE_CODES = new Set(['response_too_large', 'response_too_complex', 'bootstrap_overflow', 'bootstrap_navigation_changed']);
 
   function rpcEnvelope(value) {
@@ -123,6 +149,7 @@
   function setEnabled(value) {
     enabled = value === true && validCaptureId(captureId) && isMaterialPage();
     network = null;
+    observerCounters = {}; deliveryCounters = {};
     sectionVisit.begin();
     window.postMessage({ source: SOURCE, direction: 'command', type: 'CAPTURE_STATE', channel, revision: stateRevision, enabled }, location.origin);
   }
@@ -143,7 +170,7 @@
     if (inventory) {
       // Bind the response to this source tab, never a page-supplied URL.
       if (/^\/cabinet\/(?:school|teacher)\/materials\/book\/\d+\/content\/?$/.test(location.pathname)) {
-        globalThis.__thedesharNavigation?.setBookInventory({ url: `${location.origin}${location.pathname}`, groups: inventory.Value });
+        globalThis.__materialExporterNavigation?.setBookInventory({ url: `${location.origin}${location.pathname}`, groups: inventory.Value });
       }
       return;
     }
@@ -165,7 +192,10 @@
       return;
     }
     if (message.direction === 'activity') {
-      if (Number.isSafeInteger(message.pending) && message.pending >= 0 && message.pending <= 100000) network = { pending: message.pending, changedAt: Date.now() };
+      if (Number.isSafeInteger(message.pending) && message.pending >= 0 && message.pending <= 100000) {
+        network = { pending: message.pending, changedAt: Date.now() };
+        observerCounters = readObserverCounters(message.capturePipeline);
+      }
       return;
     }
     if (network) network.changedAt = Date.now();
@@ -180,7 +210,7 @@
       const url = safeUrl(sourceEvent.url);
       if (!url) return;
       const endpoint = new URL(url);
-      if (/(?:^|\/)(?:auth|login|logout|oauth|signin|signup|account|profile|users?|students?|employees?|members?|payments?|billing|finance|notifications?|analytics|telemetry|messages?|chats?)(?:\/|$)/i.test(endpoint.pathname)) return;
+      if (/(?:^|\/)(?:auth|login|logout|oauth|signin|signup|account|profile|users?|students?|employees?|members?|payments?|billing|finance|notifications?|analytics|telemetry|track|tracking|messages?|chats?)(?:\/|$)/i.test(endpoint.pathname)) return;
       const captureEvent = { kind: sourceEvent.kind, url, receivedAt: new Date().toISOString(), data: captureData(sourceEvent.data) };
       if (!materialPayload(captureEvent.data)) return;
       const serialized = JSON.stringify(captureEvent);
@@ -194,8 +224,16 @@
       }
       applyBookInventory(captureEvent.data);
       const observation = sectionVisit.observe();
+      const operation = operations.includes(message.operation) ? message.operation : 'material';
+      const revision = stateRevision;
+      countDelivery(operation, 'sent');
       void send({ type: 'CAPTURE_EVENT', captureId, observedUrl: observation.url, event: captureEvent }).then(response => {
-        if (enabled && response?.ok) sectionVisit.confirm(observation, response.exerciseCapture);
+        if (!enabled || revision !== stateRevision) return;
+        countDelivery(operation, response?.ok ? 'acknowledged' : 'deliveryFailed');
+        if (response?.ok) {
+          sectionVisit.confirm(observation, response.exerciseCapture);
+          if (response.exerciseCapture?.received) countDelivery(operation, 'confirmed');
+        }
       });
     } catch (error) {
       if (ISSUE_CODES.has(error?.captureCode)) void send({ type: 'CAPTURE_ISSUE', captureId, code: error.captureCode });
@@ -207,6 +245,15 @@
     if (!response?.navigation) return response;
     const navigation = { ...response.navigation, documentToken, sectionVisit: sectionVisit.inspect() };
     if (enabled && network) navigation.network = { pending: network.pending, idleMs: Math.max(0, Date.now() - network.changedAt) };
+    if (enabled) {
+      const pipeline = {};
+      for (const operation of operations) {
+        if (observerCounters[operation] || deliveryCounters[operation]) {
+          pipeline[operation] = { ...observerCounters[operation], ...deliveryCounters[operation] };
+        }
+      }
+      if (Object.keys(pipeline).length) navigation.capturePipeline = pipeline;
+    }
     return { ...response, navigation };
   }
 
@@ -292,7 +339,7 @@
     if (!isMaterialPage()) return { ok: false, error: 'Откройте библиотеку материалов или редактор урока на учебной платформе.' };
     const route = routeInfo();
     const warnings = ['Снимок содержит только открытые и загруженные элементы. Правильные ответы из внешнего вида упражнений не определяются.'];
-    const navigation = globalThis.__thedesharNavigation?.inspect();
+    const navigation = globalThis.__materialExporterNavigation?.inspect();
     const selectors = route.kind === 'lesson'
       ? ['.lesson-viewer-layout_main', '[data-testid="lesson-content"]', '.lesson-content', '.lesson-editor-content']
       : ['.materials-content', '.book-content', '[data-testid="book-content"]'];
@@ -401,7 +448,7 @@
       respond({ ok: false, code: 'source_changed', error: 'Раздел был открыт заново. Повторно прочитайте навигацию.' });
       return false;
     }
-    if (message?.requireExerciseCapture && (!enabled || !sectionVisit.inspect().received || !globalThis.__thedesharNavigation?.inspect().ready)) {
+    if (message?.requireExerciseCapture && (!enabled || !sectionVisit.inspect().received || !globalThis.__materialExporterNavigation?.inspect().ready)) {
       respond({ ok: false, code: 'navigation_stale', error: 'Задания текущего раздела ещё не готовы к сохранению.' });
       return false;
     }
@@ -428,25 +475,25 @@
       }
     }
     else if (message?.type === 'MATERIAL_NAVIGATION') {
-      try { respond(withNavigationState({ ok: true, navigation: globalThis.__thedesharNavigation?.inspect() })); }
+      try { respond(withNavigationState({ ok: true, navigation: globalThis.__materialExporterNavigation?.inspect() })); }
       catch { respond({ ok: false, error: 'Не удалось прочитать список уроков и разделов.' }); }
     }
     else if (message?.type === 'PREPARE_BOOK') {
       // The background validates collection ownership and capture state. Its
       // reload command can arrive before CAPTURE_READY restores this flag.
-      try { respond(withNavigationState(globalThis.__thedesharNavigation?.prepare({ expectedUrl: message.expectedUrl })) || { ok: false, error: 'Обновите расширение и вкладку источника.' }); }
+      try { respond(withNavigationState(globalThis.__materialExporterNavigation?.prepare({ expectedUrl: message.expectedUrl })) || { ok: false, error: 'Обновите расширение и вкладку источника.' }); }
       catch { respond({ ok: false, error: 'Не удалось раскрыть разделы учебника.' }); }
     }
     else if (message?.type === 'OPEN_MATERIAL_ITEM') {
       if (!enabled) respond({ ok: false, error: 'Сбор выключен.' });
       else {
-        try { sectionVisit.begin(); respond(globalThis.__thedesharNavigation?.open({ key: message.key, expectedUrl: message.expectedUrl }) || { ok: false, error: 'Обновите расширение и вкладку источника.' }); }
+        try { sectionVisit.begin(); respond(globalThis.__materialExporterNavigation?.open({ key: message.key, expectedUrl: message.expectedUrl }) || { ok: false, error: 'Обновите расширение и вкладку источника.' }); }
         catch { respond({ ok: false, error: 'Не удалось открыть раздел.' }); }
       }
     }
     else if (message?.type === 'OPEN_CONFIRMED_LESSON') {
       if (!enabled) respond({ ok: false, error: 'Сбор выключен.' });
-      else respond(globalThis.__thedesharOpenConfirmedLesson?.(message, () => sectionVisit.begin()) || {
+      else respond(globalThis.__materialExporterOpenConfirmedLesson?.(message, () => sectionVisit.begin()) || {
         ok: false, code: 'source_lesson_unconfirmed', error: 'Обновите расширение и вкладку книги для перехода к следующему уроку.' });
     }
     else if (message?.type === 'NAVIGATE_SOURCE') {
@@ -460,7 +507,7 @@
           ? target.pathname === current.pathname
           : targetBook === currentBook;
         if (current.protocol !== 'https:' || current.port ||
-          !['progressme.ru', 'platform.desharschool.ru'].includes(current.hostname) && current.origin !== globalThis.__thedesharExporterSourceOrigin ||
+          (current.origin !== 'https://progressme.ru' && current.origin !== globalThis.__materialExporterSourceOrigin) ||
           !currentBook || expected.username || expected.password || expected.origin !== current.origin || expected.pathname !== current.pathname ||
           target.username || target.password || target.origin !== current.origin || target.search || target.hash ||
           typeof message.reload !== 'boolean' || !allowedTarget) {

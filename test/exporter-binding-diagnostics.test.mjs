@@ -4,7 +4,7 @@ import { appendCollectionDiagnostic, collectionDiagnosticsForDownload, createCol
   recordCollectionFailure } from '../src/lib/collection-diagnostics.js';
 import { appendProblemEvent, createProblemReport, legacyProblemReport,
   problemReportForDownload } from '../src/lib/problem-report.js';
-import { createProblemReporter } from '../src/ui/problem-report.js';
+import { createProblemReporter } from './fixtures/legacy-dashboard/ui/problem-report.js';
 
 const at = '2026-11-16T09:23:08.527Z';
 const book = { rootUrl: 'https://progressme.ru/cabinet/school/materials/book/71/content', title: 'Book' };

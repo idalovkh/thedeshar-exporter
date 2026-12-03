@@ -9,7 +9,7 @@ import { appendProblemEvent, createProblemReport } from '../src/lib/problem-repo
 // A complete 1x1 RGBA PNG, generated independently with Python's zlib/CRC32.
 const png = Uint8Array.from(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNoWHDiPwAGdALoLm59EwAAAABJRU5ErkJggg==', 'base64'));
 const url = 'https://media.docstorio.com/files/Rules/4cd13f5d-6524-491f-9385-e9c5b984acf3';
-const sourcePage = 'https://platform.desharschool.ru/lesson-editor/book/857133/lesson/13598190/section/92138616';
+const sourcePage = 'https://progressme.ru/lesson-editor/book/857133/lesson/13598190/section/92138616';
 const candidate = { id: 'asset-1991', url, name: '4cd13f5d-6524-491f-9385-e9c5b984acf3', sourcePage };
 const response = (body = png, headers = {}) => new Response(body, { headers: { 'content-type': 'text/plain; charset=UTF-8', ...headers } });
 

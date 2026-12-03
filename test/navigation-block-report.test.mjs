@@ -28,7 +28,7 @@ test('a blocked contents page retains the specific cause in the downloaded probl
   assert.deepEqual(operations, ['GET_NAVIGATION']);
   assert.equal(collection.status, 'failed');
   assert.equal(collection.diagnostics.failure?.blockedReasonCode, 'lesson_button');
-  assert.match(collection.failed[0].error, /кнопку «Открыть урок»/);
+  assert.match(collection.failed[0].error, /Не удалось однозначно определить кнопку открытия урока/);
   const report = problemReportForDownload(createProblemReport({ book, events, collectionDiagnostics: collection.diagnostics }));
   assert.equal(report.events.at(-1).reason, 'navigation_blocked');
   assert.equal(report.events.at(-1).blockedReasonCode, 'lesson_button');

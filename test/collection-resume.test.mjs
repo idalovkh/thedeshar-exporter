@@ -22,7 +22,7 @@ test('resume eligibility requires a committed matching snapshot and never treats
   const state = saved(); state.collection.status = 'running';
   assert.equal(confirmedResumePage(state, url).capturedAt, capturedAt);
   assert.equal(confirmedResumePage(state, url.replace('book/1', 'book/9')), null);
-  assert.equal(confirmedResumePage(state, url.replace('progressme.ru', 'platform.desharschool.ru')), null);
+  assert.equal(confirmedResumePage(state, url.replace('progressme.ru', 'school-one.example')), null);
 });
 
 test('resume validates fresh book and lesson inventories while preserving the original confirmed timestamp', () => {

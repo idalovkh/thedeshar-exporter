@@ -2,17 +2,19 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { access, cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import { fileURLToPath } from 'node:url';
 import { fixtureBook, fixtureOrigin, fixtureHTML, fixtureJSON } from './collection-navigation-fixture.mjs';
 
 const output = path.resolve(process.argv[2] || '');
-const source = path.resolve(process.argv[3] || fileURLToPath(new URL('../..', import.meta.url)));
-assert.ok(output.startsWith('/private/tmp/') && process.argv.length >= 3 && process.argv.length <= 4,
-  'Usage: node test/acceptance/exporter-binding-chrome.mjs /private/tmp/OUTPUT [SOURCE_DIRECTORY]');
+const source = path.resolve(process.argv[3] || '');
+assert.ok(output.startsWith('/private/tmp/') && process.argv.length === 4,
+  'Usage: node test/acceptance/exporter-binding-chrome.mjs /private/tmp/OUTPUT LEGACY_EXTENSION_DIRECTORY');
+await access(path.join(source, 'exporter.html')).catch(() => {
+  throw new Error('This legacy Chrome scenario requires an unpacked extension with exporter.html. For current builds use inline-exporter-chrome.mjs.');
+});
 await mkdir(output, { mode: 0o700 });
 const temporary = await mkdtemp(path.join(tmpdir(), 'thedeshar-exporter-binding-'));
 const report = { complete: false, source, cases: [], limitations: [

@@ -151,11 +151,11 @@ test('the source command accepts only a canonical next-lesson route in the curre
     const actions = [];
     const location = new URL(first);
     location.assign = value => actions.push(value);
-    const page = { URL, location, __thedesharExporterSourceOrigin: origin };
+    const page = { URL, location, __materialExporterSourceOrigin: origin };
     const context = vm.createContext(page);
     vm.runInContext(script, context);
     let visits = 0;
-    const result = page.__thedesharOpenConfirmedLesson({ expectedUrl: first, url: target }, () => { visits++; });
+    const result = page.__materialExporterOpenConfirmedLesson({ expectedUrl: first, url: target }, () => { visits++; });
     assert.equal(result.ok, target === next);
     assert.equal(visits, target === next ? 1 : 0);
     assert.deepEqual(actions, target === next ? [next] : []);

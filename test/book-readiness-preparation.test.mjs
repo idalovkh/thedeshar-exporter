@@ -34,6 +34,11 @@ test('the final failure keeps the latest readiness returned after expanding book
   assert.equal(report.diagnostics.failure.readinessReason, readinessReason);
   assert.deepEqual(report.diagnostics.failure.bookState, after);
   const downloaded = createProblemReport({ collectionDiagnostics: report.diagnostics });
+  const preparation = downloaded.collection.events.find(event => event.navigationAction?.command === 'PREPARE_BOOK');
+  assert.equal(preparation.navigationAction.groupsClicked, 1);
+  assert.deepEqual(preparation.bookState, after);
+  assert.equal(downloaded.collection.firstFailure.reason, 'navigation_timeout');
+  assert.deepEqual(downloaded.collection.firstFailure.bookState, after);
   assert.equal(downloaded.collection.failure.readinessReason, readinessReason);
   assert.deepEqual(downloaded.collection.failure.bookState, after);
 });

@@ -9,10 +9,10 @@ const recordSizes = new WeakMap();
 const arraySizes = new WeakMap();
 const captureIndexes = new WeakMap();
 
-export function isSourceUrl(value) {
+export function isSourceUrl(value, isSourceOrigin = isTrustedSourceOrigin) {
   try {
     const url = new URL(value);
-    return isTrustedSourceOrigin(url.origin) && !url.username && !url.password &&
+    return isSourceOrigin(url.origin) && !url.username && !url.password &&
       (/^\/cabinet\/(?:school|teacher)\/materials(?:\/|$)/.test(url.pathname) || /^\/lesson-editor\//.test(url.pathname));
   } catch { return false; }
 }

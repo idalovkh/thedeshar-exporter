@@ -1,7 +1,7 @@
-/* This isolated-world file is injected only on an explicitly connected source site. */
+/* Bind isolated navigation to the exact origin where the extension runs. */
 (() => {
   'use strict';
   if (location.protocol === 'https:' && !location.port) {
-    Object.defineProperty(globalThis, '__thedesharExporterSourceOrigin', { value: location.origin, configurable: true });
+    Object.defineProperty(globalThis, '__materialExporterSourceOrigin', { value: location.origin, configurable: true });
   }
 })();
